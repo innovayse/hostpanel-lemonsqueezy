@@ -59,7 +59,7 @@ public sealed class LemonSqueezyOrderLinkTests
         var key = LemonSqueezyOrderLink.StoreKey("INV-1001");
 
         Assert.Equal("lsq:order:" + digest, key);
-        Assert.Equal(75, key.Length);
+        Assert.Equal(74, key.Length);
         Assert.Matches(KeyCharacters, key);
     }
 

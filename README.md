@@ -31,7 +31,7 @@ Amounts: Lemon Squeezy takes and reports whole numbers of cents of the store cur
 The API finds no order by checkout. Two things bridge the gap:
 
 1. The host order number travels in the custom data of the checkout. Lemon Squeezy returns the custom data in the checkout when it is read and in the webhook of the order.
-2. The webhook records, in the plugin store, which order belongs to the order number. The key is `lsq:order:` followed by the SHA-256 of the order number in lower case hexadecimal (75 characters), and the value is the order id. Nothing else is stored: no index, no list, no timestamp.
+2. The webhook records, in the plugin store, which order belongs to the order number. The key is `lsq:order:` followed by the SHA-256 of the order number in lower case hexadecimal (74 characters), and the value is the order id. Nothing else is stored: no index, no list, no timestamp.
 
 A status read fetches the checkout (which carries the order number and the expiry), looks the order id up in the store and, when there is one, fetches the order. A refund does the same.
 

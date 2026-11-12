@@ -44,7 +44,7 @@ internal static class LemonSqueezyOrderLink
     /// length the store allows whatever the number holds, and two numbers never share a key.
     /// </summary>
     /// <param name="orderNumber">The host's order number, already checked by <see cref="IsOrderNumber"/>.</param>
-    /// <returns>The key, 75 characters.</returns>
+    /// <returns>The key, 74 characters.</returns>
     /// <exception cref="ArgumentException"><paramref name="orderNumber"/> is not an order number.</exception>
     public static string StoreKey(string orderNumber)
     {

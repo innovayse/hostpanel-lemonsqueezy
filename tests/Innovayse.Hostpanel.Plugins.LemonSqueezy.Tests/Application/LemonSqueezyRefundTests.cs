@@ -40,24 +40,36 @@ public sealed class LemonSqueezyRefundTests
     /// <param name="recorded">Whether the webhook recorded the order of the checkout.</param>
     /// <param name="orderStatus">The HTTP status the order read answers with.</param>
     /// <param name="refundStatus">The HTTP status the refund call answers with.</param>
+    /// <param name="refundInterruption">
+    /// What happens to the refund request instead of an answer, or <see langword="null"/> to answer it.
+    /// </param>
     /// <returns>The harness.</returns>
     private static async Task<GatewayHarness> PreparedAsync(
         string? order = null,
         string? refund = null,
         bool recorded = true,
         HttpStatusCode orderStatus = HttpStatusCode.OK,
-        HttpStatusCode refundStatus = HttpStatusCode.OK)
+        HttpStatusCode refundStatus = HttpStatusCode.OK,
+        Func<CancellationToken, Task>? refundInterruption = null)
     {
         var harness = new GatewayHarness();
         harness.Handler.Reply(
             HttpMethod.Get, GatewayHarness.CheckoutPath, HttpStatusCode.OK, LemonSqueezySamples.Checkout());
         harness.Handler.Reply(
             HttpMethod.Get, GatewayHarness.OrderPath, orderStatus, order ?? LemonSqueezySamples.Order());
-        harness.Handler.Reply(
-            HttpMethod.Post,
-            GatewayHarness.RefundPath,
-            refundStatus,
-            refund ?? LemonSqueezySamples.Order(refunded: "500"));
+        if (refundInterruption is null)
+        {
+            harness.Handler.Reply(
+                HttpMethod.Post,
+                GatewayHarness.RefundPath,
+                refundStatus,
+                refund ?? LemonSqueezySamples.Order(refunded: "500"));
+        }
+        else
+        {
+            harness.Handler.Interrupt(HttpMethod.Post, GatewayHarness.RefundPath, refundInterruption);
+        }
+
         if (recorded)
         {
             await harness.Store.SetAsync(OrderKey, LemonSqueezySamples.OrderId, CancellationToken.None);
@@ -164,8 +176,7 @@ public sealed class LemonSqueezyRefundTests
     [Fact]
     public async Task RefundAsync_ARequestThatFailedAfterItWasMade_IsFoundByTheRetry()
     {
-        using var harness = await PreparedAsync();
-        harness.Handler.Interrupt(HttpMethod.Post, GatewayHarness.RefundPath, FakeInterruptions.Transport);
+        using var harness = await PreparedAsync(refundInterruption: FakeInterruptions.Transport);
         harness.Handler.Reply(
             HttpMethod.Get, GatewayHarness.OrderPath, HttpStatusCode.OK, LemonSqueezySamples.Order(refunded: "500"));
 
@@ -183,8 +194,7 @@ public sealed class LemonSqueezyRefundTests
     [Fact]
     public async Task RefundAsync_ARequestThatTimesOut_IsRaisedAndNotReportedAsDone()
     {
-        using var harness = await PreparedAsync();
-        harness.Handler.Interrupt(HttpMethod.Post, GatewayHarness.RefundPath, FakeInterruptions.Silence);
+        using var harness = await PreparedAsync(refundInterruption: FakeInterruptions.Silence);
 
         var call = harness.Gateway.RefundAsync(Instruction(), CancellationToken.None);
         harness.Time.Advance(TimeSpan.FromSeconds(31));
