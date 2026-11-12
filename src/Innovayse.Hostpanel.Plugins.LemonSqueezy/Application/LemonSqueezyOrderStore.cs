@@ -14,29 +14,23 @@ namespace Innovayse.Hostpanel.Plugins.LemonSqueezy.Application;
 /// holding the order id and, while a refund is in flight, the refund id and amount
 /// (<see cref="LemonSqueezyOrderRecords"/>). Writing an entry reads and changes that one key only, and no key lists the
 /// others. An entry exists only for an order Lemon Squeezy reported, so a checkout nobody paid never uses a key. An
-/// entry is removed only when no refund can follow: the order failed or was judged fraudulent. An order refunded in
-/// full keeps its entry for <see cref="FinishedLifetime"/>, because the host may retry the last refund after its answer
-/// was lost and must get the same reference; then the entry expires and frees its key. The entry of an order that can
-/// still be refunded never expires, and the host caps the plugin at <see cref="PluginStoreLimits.MaxKeys"/> keys, so
-/// the throughput limit of this design is about that many orders that are paid and not yet refunded in full. A write
-/// beyond the cap is raised as a <see cref="LemonSqueezyStoreException"/>. The first record of an order is written
+/// entry is removed only when no refund can follow: the order failed or was judged fraudulent. No entry ever expires,
+/// not even that of an order refunded in full: the host may retry the last refund after its answer was lost and must
+/// get the same reference, and a late webhook must find the order recorded instead of recording it again. The host caps
+/// the plugin at <see cref="PluginStoreLimits.MaxKeys"/> keys, so the throughput limit of this design is about that
+/// many orders that were paid. A write beyond the cap is raised as a <see cref="LemonSqueezyStoreException"/>. The
+/// first record of an order is written
 /// only if the key is still free when the host's store offers that (<see cref="IPluginStoreAdvanced"/>), so two
 /// webhooks for one order cannot both record it. On a host without it the plain store is used, and the check and the
 /// write are two steps.
 /// </remarks>
 internal sealed class LemonSqueezyOrderStore
 {
-    /// <summary>
-    /// How long the entry of an order refunded in full is kept: as long as the host's store allows, so a late retry of
-    /// the last refund still finds the order.
-    /// </summary>
-    public static readonly TimeSpan FinishedLifetime = PluginStoreLimits.MaxTimeToLive;
-
     /// <summary>The plugin's own store.</summary>
     private readonly IPluginStore _store;
 
     /// <summary>
-    /// The same store when the host offers expiry and a conditional write, otherwise <see langword="null"/>.
+    /// The same store when the host offers a conditional write, otherwise <see langword="null"/>.
     /// </summary>
     private readonly IPluginStoreAdvanced? _advanced;
 
@@ -72,21 +66,17 @@ internal sealed class LemonSqueezyOrderStore
     /// of a refund is never replaced, whatever the order: the journal is the only trace of a refund that may have been
     /// made. A refund notice never replaces anything.
     /// </param>
-    /// <param name="finished">
-    /// Whether the order is refunded in full, so its entry is written to expire after <see cref="FinishedLifetime"/>.
-    /// </param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>How the attempt ended.</returns>
     /// <exception cref="LemonSqueezyStoreException">The store is full.</exception>
     public async Task<LemonSqueezyRecordOutcome> RecordAsync(
-        string orderNumber, string orderId, bool replace, bool finished, CancellationToken ct)
+        string orderNumber, string orderId, bool replace, CancellationToken ct)
     {
-        var lifetime = finished ? FinishedLifetime : (TimeSpan?)null;
         var existing = await FindAsync(orderNumber, ct);
         if (existing is null)
         {
             var record = new LemonSqueezyOrderRecord(orderId, null);
-            if (await WriteAsync(orderNumber, record, lifetime, true, ct))
+            if (await WriteAsync(orderNumber, record, true, ct))
             {
                 return LemonSqueezyRecordOutcome.Recorded;
             }
@@ -97,11 +87,6 @@ internal sealed class LemonSqueezyOrderStore
 
         if (existing is not null && string.Equals(existing.OrderId, orderId, StringComparison.Ordinal))
         {
-            if (finished)
-            {
-                await FinishAsync(orderNumber, existing, ct);
-            }
-
             return LemonSqueezyRecordOutcome.AlreadyRecorded;
         }
 
@@ -110,7 +95,7 @@ internal sealed class LemonSqueezyOrderStore
             return LemonSqueezyRecordOutcome.KeptOther;
         }
 
-        await WriteAsync(orderNumber, new LemonSqueezyOrderRecord(orderId, null), lifetime, false, ct);
+        await WriteAsync(orderNumber, new LemonSqueezyOrderRecord(orderId, null), false, ct);
         return existing is null ? LemonSqueezyRecordOutcome.Recorded : LemonSqueezyRecordOutcome.Replaced;
     }
 
@@ -136,24 +121,8 @@ internal sealed class LemonSqueezyOrderStore
         var refund = new LemonSqueezyRefundStart(
             LemonSqueezyOrderRecords.RefundKey(refundId), amountMinor, expectedTotalMinor);
         var started = record with { Refund = refund };
-        await WriteAsync(orderNumber, started, null, false, ct);
+        await WriteAsync(orderNumber, started, false, ct);
         return started;
-    }
-
-    /// <summary>
-    /// Makes the entry of an order refunded in full expire after <see cref="FinishedLifetime"/>, keeping what it
-    /// holds.
-    /// </summary>
-    /// <param name="orderNumber">
-    /// The host's order number, already checked by <see cref="LemonSqueezyOrderLink"/>.
-    /// </param>
-    /// <param name="record">The record as it stands.</param>
-    /// <param name="ct">Cancellation token.</param>
-    /// <returns>A task that completes when the entry is written.</returns>
-    /// <exception cref="LemonSqueezyStoreException">The store is full.</exception>
-    public Task FinishAsync(string orderNumber, LemonSqueezyOrderRecord record, CancellationToken ct)
-    {
-        return WriteAsync(orderNumber, record, FinishedLifetime, false, ct);
     }
 
     /// <summary>Clears the journal of a refund that Lemon Squeezy refused, so a retry may send it.</summary>
@@ -166,7 +135,7 @@ internal sealed class LemonSqueezyOrderStore
     /// <exception cref="LemonSqueezyStoreException">The store is full.</exception>
     public Task ClearRefundAsync(string orderNumber, LemonSqueezyOrderRecord record, CancellationToken ct)
     {
-        return WriteAsync(orderNumber, record with { Refund = null }, null, false, ct);
+        return WriteAsync(orderNumber, record with { Refund = null }, false, ct);
     }
 
     /// <summary>Removes the entry of an order number, but only when it names the given order.</summary>
@@ -199,10 +168,6 @@ internal sealed class LemonSqueezyOrderStore
     /// <summary>Writes a record under the key of an order number.</summary>
     /// <param name="orderNumber">The host's order number.</param>
     /// <param name="record">The record.</param>
-    /// <param name="lifetime">
-    /// How long the entry lives, or <see langword="null"/> for an entry that does not expire. A host without
-    /// <see cref="IPluginStoreAdvanced"/> keeps the entry for good.
-    /// </param>
     /// <param name="onlyIfAbsent">
     /// Whether the entry is written only when the key is free, which the caller has just read; a host without
     /// <see cref="IPluginStoreAdvanced"/> writes it anyway.
@@ -216,7 +181,6 @@ internal sealed class LemonSqueezyOrderStore
     private async Task<bool> WriteAsync(
         string orderNumber,
         LemonSqueezyOrderRecord record,
-        TimeSpan? lifetime,
         bool onlyIfAbsent,
         CancellationToken ct)
     {
@@ -226,18 +190,10 @@ internal sealed class LemonSqueezyOrderStore
         {
             if (_advanced is not null && onlyIfAbsent)
             {
-                return await _advanced.SetIfAbsentAsync(key, value, lifetime, ct);
+                return await _advanced.SetIfAbsentAsync(key, value, null, ct);
             }
 
-            if (_advanced is not null && lifetime is { } timeToLive)
-            {
-                await _advanced.SetAsync(key, value, timeToLive, ct);
-            }
-            else
-            {
-                await _store.SetAsync(key, value, ct);
-            }
-
+            await _store.SetAsync(key, value, ct);
             return true;
         }
         catch (PluginStoreQuotaException)

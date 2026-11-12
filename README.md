@@ -90,17 +90,15 @@ answered 200, up to three more times with exponential backoff (5, 25 and 125 sec
 
 - A key is written when an order is recorded, once per payment attempt, and nowhere else. A checkout nobody paid never
   uses a key.
-- A key is removed only when no refund can follow: when a status read finds the order failed or fraudulent. A fully
-  refunded order keeps its key for 30 days (`LemonSqueezyOrderStore.FinishedLifetime`, the longest time to live the host
-  allows), because the host may retry the last refund after its answer was lost, and the retry must find the order to
-  answer the same reference; then the key expires and is free again. An order is made to expire when its webhook reports
-  it refunded, or when the plugin's own refund brings the refunded total up to the total of the order. A checkout that
-  was never paid has no key (the webhook records an order only), so there is nothing to remove when it is declined
-  after it expired.
+- A key is removed only when no refund can follow: when a status read finds the order failed or fraudulent. A key never
+  expires, not even that of a fully refunded order: the host may retry the last refund after its answer was lost, and
+  the retry must find the order to answer the same reference, and a late webhook must find the order recorded instead
+  of recording it again. A checkout that was never paid has no key (the webhook records an order only), so there is
+  nothing to remove when it is declined after it expired.
 - The host caps a plugin at 1000 keys (`PluginStoreLimits.MaxKeys`; each value is a short number, far below the size
-  cap). The key of an order that can still be refunded stays, because a refund or the retry of one needs it, and nothing
-  can find it later to remove it. **The honest throughput limit is therefore about one thousand orders that are paid and
-  not yet refunded in full.** When the cap is reached the write fails, the webhook answers 503 and logs a warning, and
+  cap). The key of an order that was paid stays, because a refund or the retry of one needs it, and nothing
+  can find it later to remove it. **The honest throughput limit is therefore about one thousand orders that are paid.**
+  When the cap is reached the write fails, the webhook answers 503 and logs a warning, and
   Lemon Squeezy retries for a few minutes. An order that cannot be recorded in that time is not found by a status read:
   its checkout stays pending, then is declined one hour after it expired, although the payer paid. The order is then
   reconciled by hand in Lemon Squeezy. Watch for the 503 warning.

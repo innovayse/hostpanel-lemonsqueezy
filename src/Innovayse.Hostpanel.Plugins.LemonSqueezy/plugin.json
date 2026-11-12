@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "lemonsqueezy",
   "name": "Lemon Squeezy",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "author": "Innovayse",
   "description": "Payments through Lemon Squeezy hosted checkouts: a checkout for the invoice amount, orders confirmed from the API, and refunds.",
   "type": "Payment",

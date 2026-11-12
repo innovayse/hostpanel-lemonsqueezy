@@ -351,7 +351,7 @@ public sealed class LemonSqueezyWebhookTests
 
     /// <summary>
     /// A full refund keeps the record of the order, because the host may retry the last refund after its answer was
-    /// lost and must still find the order, and lets it expire; a notice for another order never replaces it.
+    /// lost and must still find the order, and never lets it expire; a notice for another order never replaces it.
     /// </summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]
@@ -368,7 +368,7 @@ public sealed class LemonSqueezyWebhookTests
 
         Assert.Equal((int)HttpStatusCode.OK, reply.Status);
         Assert.Equal(LemonSqueezySamples.OrderId, harness.Store.Values[OrderKey]);
-        Assert.Equal(LemonSqueezyOrderStore.FinishedLifetime, harness.Store.Lifetimes[OrderKey]);
+        Assert.Empty(harness.Store.Lifetimes);
         Assert.DoesNotContain(harness.Store.Operations, op => op.StartsWith("remove", StringComparison.Ordinal));
     }
 
