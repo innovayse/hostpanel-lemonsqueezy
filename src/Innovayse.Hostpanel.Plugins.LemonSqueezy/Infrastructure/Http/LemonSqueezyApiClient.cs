@@ -2,6 +2,8 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using Hostpanel.Sdk.Plugins.Enums;
+using Hostpanel.Sdk.Plugins.Http;
 using Innovayse.Hostpanel.Plugins.LemonSqueezy.Application.Interfaces;
 using Innovayse.Hostpanel.Plugins.LemonSqueezy.Domain;
 using Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure.Dtos;
@@ -25,17 +27,20 @@ internal sealed class LemonSqueezyApiClient : ILemonSqueezyApi
     /// </summary>
     public const int MaxResponseBytes = 1024 * 1024;
 
-    /// <summary>How many bytes of an answer are read in one step.</summary>
-    private const int ReadChunkBytes = 8192;
-
     /// <summary>The scheme the API key is sent under.</summary>
     private const string BearerScheme = "Bearer";
 
     /// <summary>The media type of every request body and answer: JSON:API.</summary>
     private const string JsonApiMediaType = "application/vnd.api+json";
 
-    /// <summary>The longest one call to Lemon Squeezy may take before it counts as a timeout.</summary>
+    /// <summary>
+    /// The longest the sending of one call, and then the reading of its answer, may each take before it counts as a
+    /// timeout.
+    /// </summary>
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(30);
+
+    /// <summary>The address every answer must come from: the API host over https.</summary>
+    private static readonly Uri ApiOrigin = new(LemonSqueezyEndpoints.BaseAddress);
 
     /// <summary>
     /// The client error statuses the Lemon Squeezy error reference documents as a refusal of a request: 400 bad
@@ -58,22 +63,22 @@ internal sealed class LemonSqueezyApiClient : ILemonSqueezyApi
     /// <summary>Structured logger; the key and bodies are never logged.</summary>
     private readonly ILogger _logger;
 
-    /// <summary>The clock the request timeout runs on, so a test can drive it.</summary>
-    private readonly TimeProvider _time;
+    /// <summary>Sends the calls with a deadline and reads their answers with a limit.</summary>
+    private readonly PluginHttp _pluginHttp;
 
     /// <summary>Initializes the client.</summary>
     /// <param name="http">HTTP client used for every call.</param>
     /// <param name="apiKey">The Lemon Squeezy API key of the mode.</param>
     /// <param name="logger">Structured logger.</param>
-    /// <param name="time">The clock the request timeout runs on.</param>
-    public LemonSqueezyApiClient(HttpClient http, string apiKey, ILogger logger, TimeProvider time)
+    /// <param name="pluginHttp">Sends the calls with a deadline and reads their answers with a limit.</param>
+    public LemonSqueezyApiClient(HttpClient http, string apiKey, ILogger logger, PluginHttp pluginHttp)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(apiKey);
 
         _http = http;
         _apiKey = apiKey;
         _logger = logger;
-        _time = time;
+        _pluginHttp = pluginHttp;
     }
 
     /// <inheritdoc/>
@@ -203,15 +208,14 @@ internal sealed class LemonSqueezyApiClient : ILemonSqueezyApi
             request.Content.Headers.ContentType = new MediaTypeHeaderValue(JsonApiMediaType);
         }
 
-        using var timer = new CancellationTokenSource(RequestTimeout, _time);
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timer.Token);
+        HttpStatusCode? status = null;
         try
         {
-            // The headers only: with the default the client reads the whole body into memory before it returns, which
-            // would make the limit on the body below no limit at all.
-            using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, linked.Token);
-            RequireApiHost(response, operation);
-            var text = await ReadBoundedAsync(response.Content, operation, response.StatusCode, linked.Token);
+            using var response = await _pluginHttp.SendAsync(_http, request, RequestTimeout, ct);
+            status = response.StatusCode;
+            PluginHttp.EnsureFinalHost(response, ApiOrigin);
+            var body = await _pluginHttp.ReadBoundedAsync(response, MaxResponseBytes, RequestTimeout, ct);
+            var text = Encoding.UTF8.GetString(body);
             if (response.IsSuccessStatusCode)
             {
                 return text;
@@ -219,79 +223,37 @@ internal sealed class LemonSqueezyApiClient : ILemonSqueezyApi
 
             throw Failure(operation, response.StatusCode, text);
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        catch (PluginHttpException ex)
         {
-            // Only the timeout fired: the caller did not cancel. The cause is dropped: it names nothing the message
-            // needs, and a network exception can carry parts of the request.
-            _logger.LogWarning("Lemon Squeezy {Operation} timed out", operation);
-            throw new LemonSqueezyApiException(operation, LemonSqueezyFailureKind.Timeout);
-        }
-        catch (Exception ex) when (ex is HttpRequestException or IOException)
-        {
-            _logger.LogWarning(
-                "Lemon Squeezy {Operation} could not reach Lemon Squeezy: {Reason}", operation, ex.GetType().Name);
-            throw new LemonSqueezyApiException(operation, LemonSqueezyFailureKind.Transport);
+            throw Fault(operation, ex.Fault, status);
         }
     }
 
     /// <summary>
-    /// Reads at most <see cref="MaxResponseBytes"/> of an answer body as text. The answer arrives with its headers read
-    /// only (see <see cref="SendAsync"/>), so the body is still on the wire when this starts: a body that announces
-    /// more than the limit is refused without a byte of it being read, and one that does not announce its length is
-    /// read in steps and abandoned as soon as it passes the limit.
+    /// Turns a failure of the shared HTTP helper into this client's exception, and logs it without the cause, which
+    /// can carry parts of the request.
     /// </summary>
-    /// <param name="content">The body.</param>
-    /// <param name="operation">What is being done, for the error.</param>
-    /// <param name="status">The HTTP status of the answer, for the error.</param>
-    /// <param name="ct">Cancellation token.</param>
-    /// <returns>The body text.</returns>
-    /// <exception cref="LemonSqueezyApiException">The body is longer than <see cref="MaxResponseBytes"/>.</exception>
-    private static async Task<string> ReadBoundedAsync(
-        HttpContent content, string operation, HttpStatusCode status, CancellationToken ct)
+    /// <param name="operation">What was being done.</param>
+    /// <param name="fault">What went wrong in the helper.</param>
+    /// <param name="status">The HTTP status of the answer when one arrived, otherwise <see langword="null"/>.</param>
+    /// <returns>The exception to throw.</returns>
+    private LemonSqueezyApiException Fault(string operation, PluginHttpFault fault, HttpStatusCode? status)
     {
-        if (content.Headers.ContentLength > MaxResponseBytes)
+        switch (fault)
         {
-            throw new LemonSqueezyApiException(operation, LemonSqueezyFailureKind.TooLarge, status);
-        }
-
-        await using var stream = await content.ReadAsStreamAsync(ct);
-        using var buffer = new MemoryStream();
-        var chunk = new byte[ReadChunkBytes];
-        int read;
-        while ((read = await stream.ReadAsync(chunk.AsMemory(), ct)) > 0)
-        {
-            if (buffer.Length + read > MaxResponseBytes)
-            {
-                throw new LemonSqueezyApiException(operation, LemonSqueezyFailureKind.TooLarge, status);
-            }
-
-            buffer.Write(chunk, 0, read);
-        }
-
-        return Encoding.UTF8.GetString(buffer.GetBuffer().AsSpan(0, (int)buffer.Length));
-    }
-
-    /// <summary>
-    /// Refuses an answer that did not come from the API host. The HTTP client of the host follows redirects on its own,
-    /// and this plugin cannot switch that off, so a redirect to another host cannot be stopped before the request is
-    /// repeated there. What this check guarantees is that such an answer is never read and never believed. An answer
-    /// that does not report the address it came from is refused too: the client of the host always fills it in, so a
-    /// missing one is not an answer this plugin can vouch for.
-    /// </summary>
-    /// <param name="response">The answer.</param>
-    /// <param name="operation">What is being done, for the error.</param>
-    /// <exception cref="LemonSqueezyApiException">
-    /// The final address of the answer is missing, is not https, or is not the API host.
-    /// </exception>
-    private void RequireApiHost(HttpResponseMessage response, string operation)
-    {
-        var final = response.RequestMessage?.RequestUri;
-        if (final is null
-            || final.Scheme != Uri.UriSchemeHttps
-            || !string.Equals(final.Host, LemonSqueezyHosts.ApiHost, StringComparison.Ordinal))
-        {
-            _logger.LogWarning("Lemon Squeezy {Operation} was answered from a host that was not called", operation);
-            throw new LemonSqueezyApiException(operation, LemonSqueezyFailureKind.RedirectedAway, response.StatusCode);
+            case PluginHttpFault.TooLarge:
+                return new LemonSqueezyApiException(operation, LemonSqueezyFailureKind.TooLarge, status);
+            case PluginHttpFault.UnexpectedHost:
+                _logger.LogWarning("Lemon Squeezy {Operation} was answered from a host that was not called", operation);
+                return new LemonSqueezyApiException(operation, LemonSqueezyFailureKind.RedirectedAway, status);
+            case PluginHttpFault.Transport:
+                _logger.LogWarning("Lemon Squeezy {Operation} could not reach Lemon Squeezy", operation);
+                return new LemonSqueezyApiException(operation, LemonSqueezyFailureKind.Transport);
+            case PluginHttpFault.TimedOut:
+                _logger.LogWarning("Lemon Squeezy {Operation} timed out", operation);
+                return new LemonSqueezyApiException(operation, LemonSqueezyFailureKind.Timeout);
+            default:
+                throw new ArgumentOutOfRangeException(nameof(fault), fault, "Unknown plugin HTTP fault.");
         }
     }
 

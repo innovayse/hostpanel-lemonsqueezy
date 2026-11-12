@@ -6,6 +6,31 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.0.1]
+
+Built against `Hostpanel.Sdk` 3.7.0; the pin moves from 3.5.0 to `[3.7.0]`. Nothing changes for the user.
+
+### Changed
+
+- Calls to Lemon Squeezy go through the SDK's `PluginHttp`. The hand written bounded body read, the check of the final
+  host and the hand made deadline are gone. A refused or dropped connection arrives as a `PluginHttpException` with
+  `PluginHttpFault.Transport`, and the client maps each fault to its own error kind in one place. The deadline now
+  covers the sending of a call and the reading of its answer one after the other.
+- A 3xx answer is raised as an unexpected status and is not followed, as the redirect rule of the SDK says.
+- The first record of an order is written with `SetIfAbsentAsync` when the host's store is an `IPluginStoreAdvanced`,
+  so two webhooks for one order can no longer both write it. The plain store is still used on a host without it.
+- The record of an order refunded in full is written with a time to live of 30 days, so its key is freed. An order that
+  can still be refunded never expires.
+- Only the quota failure of the store (`PluginStoreQuotaException`) is wrapped and answered 503. Every other store
+  failure is the host's own and is no longer wrapped. The open item about the unknown quota exception is removed from
+  the README.
+
+### Tests
+
+- A test for the redirect rule through `PluginHttpContract.AssertRedirectIsNotFollowedAsync`, tests for the expiry and
+  the conditional write of the order store, and the fakes now follow the SDK store types. The tests of the deleted body
+  read helper are dropped.
+
 ## [1.0.0]
 
 The first release; the version in `plugin.json` and the project is 1.0.0, and the release tag is `v1.0.0`.

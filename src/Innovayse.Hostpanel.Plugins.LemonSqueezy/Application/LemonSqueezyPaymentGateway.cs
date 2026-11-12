@@ -1,6 +1,7 @@
 using Hostpanel.Sdk.Base;
 using Hostpanel.Sdk.Plugins.Endpoints;
 using Hostpanel.Sdk.Plugins.Enums;
+using Hostpanel.Sdk.Plugins.Http;
 using Hostpanel.Sdk.Plugins.Payment;
 using Hostpanel.Sdk.Plugins.Store;
 using Innovayse.Hostpanel.Plugins.LemonSqueezy.Application.Interfaces;
@@ -36,8 +37,11 @@ public sealed class LemonSqueezyPaymentGateway : PaymentGatewayBase, IPaymentPlu
     /// <summary>HTTP client used for every call to Lemon Squeezy.</summary>
     private readonly HttpClient _http;
 
-    /// <summary>The clock the request timeouts and the checkout expiry run on.</summary>
+    /// <summary>The clock the checkout expiry runs on.</summary>
     private readonly TimeProvider _time;
+
+    /// <summary>Sends the calls to Lemon Squeezy with a deadline and reads their answers with a limit.</summary>
+    private readonly PluginHttp _pluginHttp;
 
     /// <summary>The saved settings of the plugin.</summary>
     private readonly LemonSqueezySettings _settings;
@@ -81,6 +85,7 @@ public sealed class LemonSqueezyPaymentGateway : PaymentGatewayBase, IPaymentPlu
 
         _http = httpClientFactory.CreateClient(PluginId);
         _time = time;
+        _pluginHttp = new PluginHttp(time);
         _settings = new LemonSqueezySettings(GetConfig);
         _orders = new LemonSqueezyOrderStore(store);
     }
@@ -283,6 +288,6 @@ public sealed class LemonSqueezyPaymentGateway : PaymentGatewayBase, IPaymentPlu
     /// <exception cref="LemonSqueezyRejectedException">The key of the mode is missing or unusable.</exception>
     private LemonSqueezyApiClient CreateClient(LemonSqueezyMode mode)
     {
-        return new LemonSqueezyApiClient(_http, _settings.ApiKey(mode), Logger, _time);
+        return new LemonSqueezyApiClient(_http, _settings.ApiKey(mode), Logger, _pluginHttp);
     }
 }

@@ -13,9 +13,6 @@ namespace Innovayse.Hostpanel.Plugins.LemonSqueezy.Tests.Support;
 /// The address the answer says it came from, as after a redirect, or <see langword="null"/> for the address that was
 /// called.
 /// </param>
-/// <param name="AnnouncesLength">
-/// Whether the answer announces the length of its body; <see langword="false"/> answers like a chunked body.
-/// </param>
 /// <param name="KnowsItsRequest">
 /// Whether the answer says which request it answers; <see langword="false"/> leaves that out.
 /// </param>
@@ -27,6 +24,5 @@ internal sealed record FakeReply(
     string Body,
     Func<CancellationToken, Task>? Interruption = null,
     Uri? FinalUri = null,
-    bool AnnouncesLength = true,
     bool KnowsItsRequest = true,
     HttpContent? Content = null);

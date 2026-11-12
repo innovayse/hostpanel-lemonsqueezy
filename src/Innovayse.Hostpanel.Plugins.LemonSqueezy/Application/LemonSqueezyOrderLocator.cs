@@ -50,7 +50,6 @@ internal sealed class LemonSqueezyOrderLocator
     /// A failure of the call to Lemon Squeezy: it refused the call, or could not be reached in time. It is never read
     /// as a state.
     /// </exception>
-    /// <exception cref="LemonSqueezyStoreException">The plugin store failed.</exception>
     public async Task<LemonSqueezyLocation> FindAsync(string checkoutId, CancellationToken ct)
     {
         var checkout = await _api.GetCheckoutAsync(checkoutId, ct);

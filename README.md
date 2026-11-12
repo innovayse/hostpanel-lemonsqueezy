@@ -16,7 +16,7 @@ is an external plugin: a separate .NET class library that references only the pu
 
 - Plugin id: `lemonsqueezy`, type `Payment`, manifest version 2, capability `endpoints` with one callback route, `POST
   /webhook`.
-- SDK: `Hostpanel.Sdk` **3.5.0** from nuget.org, pinned in `Directory.Packages.props`.
+- SDK: `Hostpanel.Sdk` **3.7.0** from nuget.org, pinned in `Directory.Packages.props`.
 - Target: `net8.0`.
 - API: Lemon Squeezy API, `https://api.lemonsqueezy.com/v1`, JSON:API (`application/vnd.api+json`), authenticated with a
   bearer API key. Test mode and live mode use the same host; the key decides the mode.
@@ -75,13 +75,15 @@ Then, by event and order status:
   an order that failed). The write is conditional: an order is replaced only by an order with a larger id, which is how
   the plugin reads "later" (the ids of orders grow with time), so a delivery of `order_created` that is replayed late
   never puts an older order back. An order that failed or was judged fraudulent is not recorded.
-- `order_refunded`, partial or full: recorded only when nothing is recorded yet, never replacing.
+- `order_refunded`, partial or full: recorded only when nothing is recorded yet, never replacing. An order refunded in
+  full is written to expire (see "What the store holds, and the limit").
 
 The body of a webhook is never trusted for money: it decides which order to look at and nothing else.
 
 The answer is 200 for an accepted delivery, 400 for a refused one and 503 when a call to the plugin store fails. Only a
-store failure is answered 503: every failure of a store call is wrapped in one typed exception, and a fault in the
-plugin's own code is not caught, so it is never mistaken for a full store. Lemon Squeezy retries a delivery that is not
+full store is answered 503: the quota failure of the store (`PluginStoreQuotaException`) is wrapped in one typed
+exception, and any other fault, in the plugin's own code or in the host's store, is not caught, so it is never mistaken
+for a full store. Lemon Squeezy retries a delivery that is not
 answered 200, up to three more times with exponential backoff (5, 25 and 125 seconds, per its documentation).
 
 ### What the store holds, and the limit
@@ -89,21 +91,26 @@ answered 200, up to three more times with exponential backoff (5, 25 and 125 sec
 - A key is written when an order is recorded, once per payment attempt, and nowhere else. A checkout nobody paid never
   uses a key.
 - A key is removed only when no refund can follow: when a status read finds the order failed or fraudulent. A fully
-  refunded order keeps its key, because the host may retry the last refund after its answer was lost, and the retry must
-  find the order to answer the same reference. A checkout that was never paid has no key (the webhook records an order
-  only), so there is nothing to remove when it is declined after it expired.
-- The plugin store has no listing and no expiry, and the host caps a plugin at a fixed number of keys (1000 at the time
-  of writing; each value is a short number, far below the size cap). So the key of a paid order stays, refunded in full
-  or not: a refund or the retry of one needs it, and nothing can find it later to remove it. **The honest throughput
-  limit is therefore about one thousand paid orders over the life of the installation.** When the cap is reached the
-  write fails, the webhook answers 503 and logs a warning, and Lemon Squeezy retries for a few minutes. An order that
-  cannot be recorded in that time is not found by a status read: its checkout stays pending, then is declined one hour
-  after it expired, although the payer paid. The order is then reconciled by hand in Lemon Squeezy. The limit goes away
-  when the plugin store gets a listing or an expiry; until then, watch for the 503 warning.
+  refunded order keeps its key for 30 days (`LemonSqueezyOrderStore.FinishedLifetime`, the longest time to live the host
+  allows), because the host may retry the last refund after its answer was lost, and the retry must find the order to
+  answer the same reference; then the key expires and is free again. An order is made to expire when its webhook reports
+  it refunded, or when the plugin's own refund brings the refunded total up to the total of the order. A checkout that
+  was never paid has no key (the webhook records an order only), so there is nothing to remove when it is declined
+  after it expired.
+- The host caps a plugin at 1000 keys (`PluginStoreLimits.MaxKeys`; each value is a short number, far below the size
+  cap). The key of an order that can still be refunded stays, because a refund or the retry of one needs it, and nothing
+  can find it later to remove it. **The honest throughput limit is therefore about one thousand orders that are paid and
+  not yet refunded in full.** When the cap is reached the write fails, the webhook answers 503 and logs a warning, and
+  Lemon Squeezy retries for a few minutes. An order that cannot be recorded in that time is not found by a status read:
+  its checkout stays pending, then is declined one hour after it expired, although the payer paid. The order is then
+  reconciled by hand in Lemon Squeezy. Watch for the 503 warning.
 - The store is deliberately not emptied at the expiry of a checkout: an entry exists only for an order Lemon Squeezy
   reported, and a refund of that order may come long after the checkout expired.
-- The store has no compare and set, so two writes of one key at the same moment may overwrite each other; the host's
-  claim on a refund and the retries of Lemon Squeezy make that rare, and it is not enforced by the plugin.
+- The first record of an order is written only if the key is free (`IPluginStoreAdvanced.SetIfAbsentAsync`), so two
+  webhooks for one order cannot both record it. On a host whose store is only an `IPluginStore` the plugin falls back to
+  a read and a plain write, and two writes of one key at the same moment may overwrite each other; the host's claim on
+  a refund and the retries of Lemon Squeezy make that rare. Replacing the order of a checkout by a later one is a plain
+  write on both.
 
 ## Payment states
 
@@ -205,21 +212,23 @@ a journal can look shown too early, or a new refund can look like a repeat. An a
 
 ## Calls to Lemon Squeezy
 
-- **Timeout.** One call may take 30 seconds, measured on an injected `TimeProvider` (the public constructor of the
-  gateway uses the system clock, an internal constructor takes the clock, and the tests drive a fake one without
-  waiting). After that it is raised as a timeout, which is never read as a state.
+- **Timeout.** Sending a call may take 30 seconds and reading its answer may take another 30, measured by the SDK's
+  `PluginHttp` on an injected `TimeProvider` (the public constructor of the gateway uses the system clock, an internal
+  constructor takes the clock, and the tests drive a fake one without waiting). After that it is raised as a timeout,
+  which is never read as a state. A refused or dropped connection arrives from `PluginHttp` as a transport fault and is
+  raised as a transport failure.
 - **Size.** An answer is read only up to 1 MiB (1,048,576 bytes), for a success and for a failure alike. The headers are
-  read first. An answer that announces more is refused without reading its body, and one that does not announce its
-  length is read in steps and abandoned as soon as it passes the limit. Either way the call is raised as too large.
-- **Redirects.** The HTTP client of the host follows redirects on its own and this plugin cannot switch that off, so a
-  redirect cannot be stopped before the request is repeated at the new address. What the plugin guarantees is that the
-  final answer must come from `api.lemonsqueezy.com` over `https`; an answer from any other host, or one that does not
-  say where it came from, is never read and is raised as redirected away.
+  read first. `PluginHttp` refuses an answer that announces more without reading its body, and abandons one that does
+  not announce its length as soon as it passes the limit. Either way the call is raised as too large.
+- **Redirects.** A host of 3.7.0 or later does not follow redirects, so a 3xx answer reaches the plugin as it is and is
+  raised as an unexpected status; the plugin sends no second request. For a host that still follows them, the final
+  answer must come from `api.lemonsqueezy.com` over `https` (`PluginHttp.EnsureFinalHost`); an answer from any other
+  host, or one that does not say where it came from, is never read and is raised as redirected away.
 - **What a failure shows.** A failure carries the operation, its kind (`Refused` for 400, 405 and 422 only, `NotFound`,
   `Unauthorized` for 401 and 403, `RateLimited`, `ServerError`, `Timeout`, `Transport`, `Unreadable`, `TooLarge`,
   `RedirectedAway`, `UnexpectedStatus`, each with a fixed number), the HTTP status, and the error title and source
   pointer only when they are exactly on an allow list. It carries no inner exception, no response body and no key. A
-  timeout and a connection failure are logged with the exception type only.
+  timeout and a connection failure are logged with a fixed message and no exception.
 - **Secrets.** The API key is sent only in the `Authorization` header. The webhook signing secret is only used to
   compute a signature. Neither is ever logged, and a refusal names a setting, never its value.
 - **Cost.** A read of an open checkout is one call, a read of a recorded order is two, and a refund is three. Lemon
@@ -293,10 +302,6 @@ repository, because the tests never reach the network:
 
 ## Open items
 
-- The type of the exception the plugin store raises when its quota is used up is not known, because the SDK does not
-  name it. Every failure of a store call is wrapped in one typed exception that carries only the name of the original
-  type, and the webhook logs that name when it answers 503. Once a real quota failure has been seen, the logged name
-  tells which exception it is, and the wrapping can be narrowed to it.
 - The 12 currencies listed are ones a store can have, all with two decimals.
 
 ## Marketplace listing

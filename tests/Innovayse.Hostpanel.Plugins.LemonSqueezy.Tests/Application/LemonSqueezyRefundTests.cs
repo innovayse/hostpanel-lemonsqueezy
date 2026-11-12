@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Text.Json;
 using Hostpanel.Sdk.Plugins.Payment;
@@ -274,6 +275,28 @@ public sealed class LemonSqueezyRefundTests
         Assert.Equal(2, harness.Handler.Count(HttpMethod.Post, GatewayHarness.RefundPath));
     }
 
+    /// <summary>
+    /// A refund that brings the refunded total up to the total of the order makes its record expire, because only a
+    /// retry of that refund can still need it; a part refund leaves the record for good.
+    /// </summary>
+    /// <param name="amountMinor">The amount refunded, in cents.</param>
+    /// <param name="expires">Whether the record is expected to expire.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData(2500, true)]
+    [InlineData(500, false)]
+    public async Task RefundAsync_TheRecordOfAnOrder_ExpiresOnlyOnceTheOrderIsRefundedInFull(
+        long amountMinor, bool expires)
+    {
+        using var harness = await PreparedAsync(
+            refund: LemonSqueezySamples.Order(refunded: amountMinor.ToString(CultureInfo.InvariantCulture)));
+
+        await harness.Gateway.RefundAsync(Instruction(amountMinor), CancellationToken.None);
+
+        Assert.Equal(expires, harness.Store.Lifetimes.ContainsKey(OrderKey));
+        Assert.StartsWith(LemonSqueezySamples.OrderId + ";", harness.Store.Values[OrderKey], StringComparison.Ordinal);
+    }
+
     /// <summary>A store that cannot take the journal sends nothing.</summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]
@@ -282,10 +305,9 @@ public sealed class LemonSqueezyRefundTests
         using var harness = await PreparedAsync();
         harness.Store.FailWrites = true;
 
-        var failure = await Assert.ThrowsAsync<LemonSqueezyStoreException>(
+        await Assert.ThrowsAsync<LemonSqueezyStoreException>(
             () => harness.Gateway.RefundAsync(Instruction(), CancellationToken.None));
 
-        Assert.Equal("InvalidOperationException", failure.CauseType);
         Assert.Equal(0, harness.Handler.Count(HttpMethod.Post, GatewayHarness.RefundPath));
     }
 
