@@ -67,16 +67,16 @@ internal sealed class LemonSqueezyRefunds
     /// started earlier and its outcome is unclear.
     /// </exception>
     /// <exception cref="LemonSqueezyStoreException">The journal could not be written or cleared.</exception>
-    /// <remarks>
-    /// The record holds at most one journal, of the last refund started. While the order does not yet show that
-    /// refund (its refunded total is below the total the journal expects), a new refund with another refund id is
-    /// refused as unclear, because the first may have been made and not yet shown.
-    /// </remarks>
     /// <exception cref="Exception">
     /// A failure of a call to Lemon Squeezy. A refund request that timed out may still have been made, so it is raised,
     /// and the host's retry finds it through the refunded total, or is refused as unclear while the order does not
     /// show it.
     /// </exception>
+    /// <remarks>
+    /// The record holds at most one journal, of the last refund started. While the order does not yet show that
+    /// refund (its refunded total is below the total the journal expects), a new refund with another refund id is
+    /// refused as unclear, because the first may have been made and not yet shown.
+    /// </remarks>
     public async Task<string> RefundAsync(RefundInstruction instruction, CancellationToken ct)
     {
         var location = await _locator.FindAsync(instruction.GatewayOrderId, ct);

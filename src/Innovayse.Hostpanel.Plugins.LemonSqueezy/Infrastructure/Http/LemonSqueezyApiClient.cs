@@ -37,6 +37,18 @@ internal sealed class LemonSqueezyApiClient : ILemonSqueezyApi
     /// <summary>The longest one call to Lemon Squeezy may take before it counts as a timeout.</summary>
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(30);
 
+    /// <summary>
+    /// The client error statuses the Lemon Squeezy error reference documents as a refusal of a request: 400 bad
+    /// request, 405 method not allowed and 422 unprocessable. Only these prove the request had no effect; any other
+    /// 4xx is an unexpected status, which proves nothing.
+    /// </summary>
+    private static readonly HashSet<HttpStatusCode> RefusalStatuses =
+    [
+        HttpStatusCode.BadRequest,
+        HttpStatusCode.MethodNotAllowed,
+        HttpStatusCode.UnprocessableEntity,
+    ];
+
     /// <summary>HTTP client used for every call to Lemon Squeezy.</summary>
     private readonly HttpClient _http;
 
@@ -302,8 +314,7 @@ internal sealed class LemonSqueezyApiClient : ILemonSqueezyApi
             HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => LemonSqueezyFailureKind.Unauthorized,
             HttpStatusCode.TooManyRequests => LemonSqueezyFailureKind.RateLimited,
             >= HttpStatusCode.InternalServerError => LemonSqueezyFailureKind.ServerError,
-            HttpStatusCode.RequestTimeout => LemonSqueezyFailureKind.UnexpectedStatus,
-            >= HttpStatusCode.BadRequest and < HttpStatusCode.InternalServerError => LemonSqueezyFailureKind.Refused,
+            _ when RefusalStatuses.Contains(status) => LemonSqueezyFailureKind.Refused,
             _ => LemonSqueezyFailureKind.UnexpectedStatus,
         };
 
