@@ -192,7 +192,7 @@ public sealed class LemonSqueezyApiClientTests
     [InlineData(HttpStatusCode.Unauthorized, "Unauthorized")]
     [InlineData(HttpStatusCode.Forbidden, "Unauthorized")]
     [InlineData(HttpStatusCode.UnprocessableEntity, "Refused")]
-    [InlineData(HttpStatusCode.ImATeapot, "Refused")]
+    [InlineData(HttpStatusCode.Gone, "Refused")]
     [InlineData(HttpStatusCode.RequestTimeout, "UnexpectedStatus")]
     [InlineData(HttpStatusCode.Found, "UnexpectedStatus")]
     [InlineData(HttpStatusCode.NotFound, "NotFound")]
