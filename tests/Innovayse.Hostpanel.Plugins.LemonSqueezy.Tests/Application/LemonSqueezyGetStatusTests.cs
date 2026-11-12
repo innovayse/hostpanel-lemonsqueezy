@@ -307,7 +307,7 @@ public sealed class LemonSqueezyGetStatusTests
         var status = await StatusAsync(harness);
 
         Assert.Equal(GatewayPaymentState.Pending, status.State);
-        Assert.Single(harness.Logger.Warnings.Where(w => w.Contains("unknown", StringComparison.Ordinal)));
+        Assert.Single(harness.Logger.Warnings, w => w.Contains("unknown", StringComparison.Ordinal));
         Assert.Contains(OrderKey, harness.Store.Values.Keys);
     }
 
