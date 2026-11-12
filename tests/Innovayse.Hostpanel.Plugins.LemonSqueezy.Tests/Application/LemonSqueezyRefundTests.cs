@@ -245,8 +245,10 @@ public sealed class LemonSqueezyRefundTests
         Assert.True(journalBeforeTheRequest);
         Assert.Equal("RefundOutcomeUnclear", unclear.Rejection.ToString());
         Assert.Equal(1, harness.Handler.Count(HttpMethod.Post, GatewayHarness.RefundPath));
-        Assert.Contains("not sent again", Assert.Single(harness.Logger.Warnings.Where(
-            w => w.Contains("refund-0001", StringComparison.Ordinal))), StringComparison.Ordinal);
+        Assert.Contains(
+            "not sent again",
+            Assert.Single(harness.Logger.Warnings, w => w.Contains("refund-0001", StringComparison.Ordinal)),
+            StringComparison.Ordinal);
     }
 
     /// <summary>

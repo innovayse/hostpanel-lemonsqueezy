@@ -401,7 +401,7 @@ public sealed class LemonSqueezyWebhookTests
         Assert.Equal((int)HttpStatusCode.OK, reply.Status);
         Assert.Equal("5678", harness.Store.Values[OrderKey]);
         Assert.Equal(writes, harness.Store.Writes);
-        Assert.Empty(harness.Logger.Entries.Where(e => e.Level == LogLevel.Information));
+        Assert.DoesNotContain(harness.Logger.Entries, e => e.Level == LogLevel.Information);
     }
 
     /// <summary>A body that is not a JSON delivery, however it is signed, is refused.</summary>
