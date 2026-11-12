@@ -1,4 +1,4 @@
-namespace Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure;
+namespace Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure.Http;
 
 /// <summary>The names of the calls this plugin makes, used in messages and in log lines.</summary>
 internal static class LemonSqueezyOperations

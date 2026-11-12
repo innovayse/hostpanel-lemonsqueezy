@@ -72,6 +72,28 @@ public sealed class LemonSqueezyCreatePaymentTests
         Assert.Equal(LemonSqueezySamples.CheckoutUrl, session.RedirectUrl);
     }
 
+    /// <summary>
+    /// Without the webhook signing secret no order could ever be recorded, so no checkout is created: the payment is
+    /// refused naming the setting, before any call.
+    /// </summary>
+    /// <param name="value">The saved secret, or <see langword="null"/> for none.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData(null)]
+    [InlineData("   ")]
+    public async Task CreatePaymentAsync_NoWebhookSecret_IsRefusedBeforeAnyCall(string? value)
+    {
+        using var harness = new GatewayHarness(
+            new Dictionary<string, string?> { [LemonSqueezyConfigKeys.WebhookSecret] = value });
+
+        var refusal = await Assert.ThrowsAsync<LemonSqueezyRejectedException>(
+            () => harness.Gateway.CreatePaymentAsync(Instruction(), CancellationToken.None));
+
+        Assert.Equal("SettingMissing", refusal.Rejection.ToString());
+        Assert.Equal(LemonSqueezyConfigKeys.WebhookSecret, refusal.Setting);
+        Assert.Empty(harness.Handler.Requests);
+    }
+
     /// <summary>The request is authorised by the key alone, in the header, over https to the API host.</summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]
@@ -116,6 +138,7 @@ public sealed class LemonSqueezyCreatePaymentTests
         Assert.Equal(ReturnUrl, options.GetProperty("redirect_url").GetString());
         Assert.Equal("Hosting, one month", options.GetProperty("name").GetString());
         Assert.Equal(88, Assert.Single(options.GetProperty("enabled_variants").EnumerateArray()).GetInt64());
+        Assert.False(attributes.GetProperty("checkout_options").GetProperty("discount").GetBoolean());
         Assert.Equal(
             LemonSqueezySamples.OrderNumber,
             attributes.GetProperty("checkout_data").GetProperty("custom").GetProperty("hostpanel_order").GetString());

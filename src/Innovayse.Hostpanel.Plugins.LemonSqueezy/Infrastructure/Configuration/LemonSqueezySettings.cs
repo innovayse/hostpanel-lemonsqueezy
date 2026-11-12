@@ -133,31 +133,23 @@ internal sealed class LemonSqueezySettings
         return key;
     }
 
-    /// <summary>
-    /// Tells whether a client for a mode can be built: its key is saved, can be sent and differs from the other
-    /// mode's. A mode that is not usable is simply not there to ask, so a setting of the mode that is not in use never
-    /// makes a call for the mode in use fail.
-    /// </summary>
-    /// <param name="mode">The mode.</param>
-    /// <returns><see langword="true"/> when a client for the mode can be built.</returns>
-    public bool CanBuildClient(LemonSqueezyMode mode)
-    {
-        try
-        {
-            ApiKey(mode);
-            return true;
-        }
-        catch (LemonSqueezyRejectedException)
-        {
-            return false;
-        }
-    }
-
     /// <summary>Reads the signing secret of the webhook.</summary>
     /// <returns>The trimmed secret, or <see langword="null"/> when none is saved.</returns>
     public string? WebhookSecret()
     {
         return Optional(LemonSqueezyConfigKeys.WebhookSecret);
+    }
+
+    /// <summary>
+    /// Reads the signing secret of the webhook and refuses when none is saved: a payment is started only when the
+    /// webhook that records its order can be verified.
+    /// </summary>
+    /// <returns>The trimmed secret.</returns>
+    /// <exception cref="LemonSqueezyRejectedException">No secret is saved.</exception>
+    public string RequireWebhookSecret()
+    {
+        return WebhookSecret()
+            ?? throw Rejected(LemonSqueezyRejection.SettingMissing, LemonSqueezyConfigKeys.WebhookSecret);
     }
 
     /// <summary>Gets the key of the API key setting of a mode.</summary>

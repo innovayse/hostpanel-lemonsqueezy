@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure.Json;
 
 namespace Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure.Dtos;
 

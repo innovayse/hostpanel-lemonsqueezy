@@ -84,7 +84,7 @@
       "key": "webhook_secret",
       "label": "setting.webhookSecret",
       "type": "secret",
-      "required": false,
+      "required": true,
       "description": "setting.webhookSecret.help"
     },
     {

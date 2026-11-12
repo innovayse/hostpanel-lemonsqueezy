@@ -6,8 +6,9 @@ using Hostpanel.Sdk.Plugins.Store;
 using Innovayse.Hostpanel.Plugins.LemonSqueezy.Application.Interfaces;
 using Innovayse.Hostpanel.Plugins.LemonSqueezy.Domain;
 using Innovayse.Hostpanel.Plugins.LemonSqueezy.Domain.Enums;
-using Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure;
 using Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure.Configuration;
+using Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure.Http;
+using Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure.Webhooks;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 
@@ -94,7 +95,8 @@ public sealed class LemonSqueezyPaymentGateway : PaymentGatewayBase, IPaymentPlu
     /// </exception>
     /// <exception cref="ArgumentOutOfRangeException">The amount is zero, negative or too large.</exception>
     /// <exception cref="LemonSqueezyRejectedException">
-    /// A setting is missing or unusable, or Lemon Squeezy created a checkout that cannot be handed to the payer: one
+    /// A setting is missing or unusable (the webhook signing secret included), or Lemon Squeezy created a checkout
+    /// that cannot be handed to the payer: one
     /// without a usable id, of another store or mode, for another amount or order, or on a page that is not Lemon
     /// Squeezy's.
     /// </exception>
@@ -121,6 +123,9 @@ public sealed class LemonSqueezyPaymentGateway : PaymentGatewayBase, IPaymentPlu
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(instruction.AmountMinor);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(instruction.AmountMinor, LemonSqueezyAmounts.MaxMinor);
 
+        // Without the signing secret no delivery can be verified, so no order would ever be recorded and the payment
+        // could not be reconciled.
+        _settings.RequireWebhookSecret();
         var environment = _settings.ConfiguredEnvironment();
         var order = new LemonSqueezyCheckoutOrder(
             instruction.OrderNumber,
@@ -154,14 +159,10 @@ public sealed class LemonSqueezyPaymentGateway : PaymentGatewayBase, IPaymentPlu
     }
 
     /// <inheritdoc/>
-    /// <exception cref="LemonSqueezyRejectedException">
-    /// A setting is missing or unusable, or Lemon Squeezy does not know the checkout under the key of the mode but does
-    /// under the other mode's key.
-    /// </exception>
+    /// <exception cref="LemonSqueezyRejectedException">A setting is missing or unusable.</exception>
     /// <exception cref="Exception">
-    /// A failure of a Lemon Squeezy call, or of the look under the other mode's key: a refusal for a reason other than
-    /// a missing checkout, a rate limit, a server fault, or Lemon Squeezy could not be reached in time. It is never
-    /// read as a state, so the host asks again.
+    /// A failure of a Lemon Squeezy call: a refusal for a reason other than a missing checkout, a rate limit, a server
+    /// fault, or Lemon Squeezy could not be reached in time. It is never read as a state, so the host asks again.
     /// </exception>
     public async Task<GatewayPaymentStatus> GetStatusAsync(string gatewayOrderId, CancellationToken ct)
     {
@@ -182,9 +183,9 @@ public sealed class LemonSqueezyPaymentGateway : PaymentGatewayBase, IPaymentPlu
             return status;
         }
 
-        await ThrowWhenInTheOtherModeAsync(gatewayOrderId, environment.Mode, ct);
-
-        // Lemon Squeezy says it does not know the checkout: like a payment that never completed.
+        // Lemon Squeezy says it does not know the checkout under the key of the mode: the SDK reads a session the
+        // gateway does not know as declined. The other mode's key is never tried, so a test key never touches live
+        // and the reverse.
         return Unknown();
     }
 
@@ -205,8 +206,11 @@ public sealed class LemonSqueezyPaymentGateway : PaymentGatewayBase, IPaymentPlu
     /// Lemon Squeezy takes no idempotency key, so the order is read first. The total refunded on it is compared with
     /// <see cref="RefundInstruction.AlreadyRefundedMinor"/> plus this amount: when it already reaches that, the refund
     /// is a retry and nothing is sent. Otherwise the amount is sent once. The answer is the order, so the reference is
-    /// made from the order id and that total, which a retry repeats. A refund made in the Lemon Squeezy dashboard
-    /// raises the refunded total too, so it can make a host refund look like a retry; that refund is then not sent.
+    /// made from the order id and that total, which a retry repeats. The refund id and the amount are written to the
+    /// order's record before the request, so a retry that finds the order still showing the old total sends nothing
+    /// and is raised as unclear. A refund made in the Lemon Squeezy dashboard raises the refunded total too, so it can
+    /// make a host refund look like a retry; that refund is then not sent, a warning is logged, and the reference
+    /// answered is not proof that this plugin refunded anything.
     /// </remarks>
     /// <exception cref="ArgumentException">The gateway order id is blank.</exception>
     /// <exception cref="ArgumentOutOfRangeException">
@@ -215,7 +219,8 @@ public sealed class LemonSqueezyPaymentGateway : PaymentGatewayBase, IPaymentPlu
     /// <exception cref="LemonSqueezyRejectedException">
     /// A setting is missing or unusable, the checkout or the order is unknown, not recorded by the webhook, not of the
     /// store and mode, not paid, in another currency, without readable amounts, would be refunded for more than it was
-    /// paid, or Lemon Squeezy did not confirm the refund. Nothing is sent in the cases before the call.
+    /// paid, Lemon Squeezy did not confirm the refund, or the refund was started earlier and its outcome is unclear.
+    /// Nothing is sent in the cases before the call.
     /// </exception>
     /// <exception cref="Exception">
     /// A failure of a Lemon Squeezy call. A refund request that timed out may still have been made, so it is raised,
@@ -237,7 +242,7 @@ public sealed class LemonSqueezyPaymentGateway : PaymentGatewayBase, IPaymentPlu
 
         var environment = _settings.ConfiguredEnvironment();
         var api = CreateClient(environment.Mode);
-        var refunds = new LemonSqueezyRefunds(api, Locator(api, environment), environment, Logger);
+        var refunds = new LemonSqueezyRefunds(api, Locator(api, environment), _orders, environment, Logger);
         return await refunds.RefundAsync(instruction, ct);
     }
 
@@ -267,35 +272,6 @@ public sealed class LemonSqueezyPaymentGateway : PaymentGatewayBase, IPaymentPlu
     private LemonSqueezyOrderLocator Locator(ILemonSqueezyApi api, LemonSqueezyEnvironment environment)
     {
         return new LemonSqueezyOrderLocator(api, _orders, environment, Logger);
-    }
-
-    /// <summary>
-    /// Called when Lemon Squeezy does not know a checkout under the key of the current mode. If the other mode is set
-    /// up and Lemon Squeezy knows the checkout there, the payment was made in the other mode, which is a setup mistake
-    /// the administrator must see, not a payment that never completed. If the other mode is not set up there is nothing
-    /// to look in, so the missing checkout stays missing. Only a missing checkout under the other key counts as "not
-    /// there"; any other answer is raised, since the question was not answered.
-    /// </summary>
-    /// <param name="checkoutId">The checkout id.</param>
-    /// <param name="mode">The mode the plugin is set to.</param>
-    /// <param name="ct">Cancellation token.</param>
-    /// <returns>A task that completes when the check is done.</returns>
-    /// <exception cref="LemonSqueezyRejectedException">The checkout exists in the other mode.</exception>
-    /// <exception cref="Exception">
-    /// A failure of the look in the other mode for a reason other than a missing checkout.
-    /// </exception>
-    private async Task ThrowWhenInTheOtherModeAsync(string checkoutId, LemonSqueezyMode mode, CancellationToken ct)
-    {
-        var other = LemonSqueezyModes.Other(mode);
-        if (!_settings.CanBuildClient(other))
-        {
-            return;
-        }
-
-        if (await CreateClient(other).GetCheckoutAsync(checkoutId, ct) is not null)
-        {
-            throw new LemonSqueezyRejectedException(LemonSqueezyRejection.OtherModeHasPayment);
-        }
     }
 
     /// <summary>

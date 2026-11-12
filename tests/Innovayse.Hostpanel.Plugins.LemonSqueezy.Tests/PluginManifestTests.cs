@@ -160,8 +160,12 @@ public sealed class PluginManifestTests
         foreach (var secret in secrets)
         {
             Assert.Equal(PluginSettingType.Secret, settings[secret].Type);
-            Assert.False(settings[secret].Required);
         }
+
+        // A checkout is created only when the signing secret is saved, so the manifest requires it.
+        Assert.True(settings[LemonSqueezyConfigKeys.WebhookSecret].Required);
+        Assert.False(settings[LemonSqueezyConfigKeys.TestApiKey].Required);
+        Assert.False(settings[LemonSqueezyConfigKeys.LiveApiKey].Required);
 
         string[] texts =
         [

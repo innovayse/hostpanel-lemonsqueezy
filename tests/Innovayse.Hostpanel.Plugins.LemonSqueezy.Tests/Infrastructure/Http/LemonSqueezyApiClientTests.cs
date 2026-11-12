@@ -1,10 +1,10 @@
 using System.Net;
 using Innovayse.Hostpanel.Plugins.LemonSqueezy.Domain;
-using Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure;
 using Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure.Exceptions;
+using Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure.Http;
 using Innovayse.Hostpanel.Plugins.LemonSqueezy.Tests.Support;
 
-namespace Innovayse.Hostpanel.Plugins.LemonSqueezy.Tests.Infrastructure;
+namespace Innovayse.Hostpanel.Plugins.LemonSqueezy.Tests.Infrastructure.Http;
 
 /// <summary>
 /// The API client: how it authenticates, what a failure reveals, what it does with a slow, huge, foreign or unreadable
@@ -189,8 +189,8 @@ public sealed class LemonSqueezyApiClientTests
     /// <returns>A task that completes when the assertions have run.</returns>
     [Theory]
     [InlineData(HttpStatusCode.BadRequest, "Refused")]
-    [InlineData(HttpStatusCode.Unauthorized, "Refused")]
-    [InlineData(HttpStatusCode.Forbidden, "Refused")]
+    [InlineData(HttpStatusCode.Unauthorized, "Unauthorized")]
+    [InlineData(HttpStatusCode.Forbidden, "Unauthorized")]
     [InlineData(HttpStatusCode.UnprocessableEntity, "Refused")]
     [InlineData(HttpStatusCode.NotFound, "NotFound")]
     [InlineData(HttpStatusCode.TooManyRequests, "RateLimited")]
@@ -211,6 +211,31 @@ public sealed class LemonSqueezyApiClientTests
         Assert.Null(failure.Title);
         Assert.Null(failure.Pointer);
         Assert.DoesNotContain("BODY-MARKER", failure.ToString(), StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Only a failure that proves the request changed nothing says so: a refusal, a missing resource or a key that may
+    /// not do it. A rate limit, a server fault and an unreadable answer prove nothing.
+    /// </summary>
+    /// <param name="status">The HTTP status.</param>
+    /// <param name="provesNoEffect">Whether the failure proves the request had no effect.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData(HttpStatusCode.UnprocessableEntity, true)]
+    [InlineData(HttpStatusCode.Unauthorized, true)]
+    [InlineData(HttpStatusCode.NotFound, true)]
+    [InlineData(HttpStatusCode.TooManyRequests, false)]
+    [InlineData(HttpStatusCode.InternalServerError, false)]
+    public async Task Failure_EachKind_SaysWhetherItProvesTheRequestHadNoEffect(
+        HttpStatusCode status, bool provesNoEffect)
+    {
+        using var rig = new ApiClientRig();
+        rig.Handler.Reply(HttpMethod.Post, OrderPath + "/refund", status, "{}");
+
+        var failure = await Assert.ThrowsAsync<LemonSqueezyApiException>(
+            () => rig.Client.RefundOrderAsync("1234", 100, CancellationToken.None));
+
+        Assert.Equal(provesNoEffect, failure.ProvesNoEffect);
     }
 
     /// <summary>

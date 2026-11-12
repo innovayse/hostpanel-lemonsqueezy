@@ -1,4 +1,4 @@
-namespace Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure;
+namespace Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure.Http;
 
 /// <summary>
 /// Checks the error title and the source pointer of a failure answer against allow lists before they enter a message or
@@ -37,6 +37,7 @@ internal static class LemonSqueezyErrorCodes
         "/data/attributes/product_options/name",
         "/data/attributes/product_options/redirect_url",
         "/data/attributes/product_options/enabled_variants",
+        "/data/attributes/checkout_options/discount",
         "/data/attributes/checkout_data/custom",
         "/data/attributes/amount",
         "/data/relationships/store",

@@ -1,8 +1,8 @@
 using System.Text.Json;
 using Innovayse.Hostpanel.Plugins.LemonSqueezy.Domain;
-using Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure;
+using Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure.Http;
 
-namespace Innovayse.Hostpanel.Plugins.LemonSqueezy.Tests.Infrastructure;
+namespace Innovayse.Hostpanel.Plugins.LemonSqueezy.Tests.Infrastructure.Http;
 
 /// <summary>The request bodies are the documented JSON:API documents, built from typed records.</summary>
 public sealed class LemonSqueezyRequestsTests
@@ -27,7 +27,9 @@ public sealed class LemonSqueezyRequestsTests
         Assert.Equal(
             "{\"data\":{\"type\":\"checkouts\",\"attributes\":{\"custom_price\":2500,\"product_options\":"
             + "{\"name\":\"Hosting\",\"redirect_url\":\"https://panel.example.test/return\",\"enabled_variants\":[88]},"
-            + "\"checkout_data\":{\"custom\":{\"hostpanel_order\":\"INV-1\"}},\"expires_at\":\"2026-11-13T10:00:00Z\","
+            + "\"checkout_options\":{\"discount\":false},"
+            + "\"checkout_data\":{\"custom\":{\"hostpanel_order\":\"INV-1\"}},"
+            + "\"expires_at\":\"2026-11-13T10:00:00Z\","
             + "\"test_mode\":true},\"relationships\":{\"store\":{\"data\":{\"type\":\"stores\",\"id\":\"77\"}},"
             + "\"variant\":{\"data\":{\"type\":\"variants\",\"id\":\"88\"}}}}}",
             body);

@@ -287,13 +287,12 @@ public sealed class LemonSqueezyWebhookTests
         Assert.Empty(harness.Store.Values);
     }
 
-    /// <summary>An order that failed, was judged fraudulent or is refunded already is not worth a key.</summary>
+    /// <summary>An order that failed or was judged fraudulent can never be paid or refunded: no key for it.</summary>
     /// <param name="status">The raw JSON fragment of the order status.</param>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Theory]
     [InlineData("\"failed\"")]
     [InlineData("\"fraudulent\"")]
-    [InlineData("\"refunded\"")]
     public async Task HandleAsync_AnOrderThatCanNeverBePaid_IsAcknowledgedAndNotRecorded(string status)
     {
         using var harness = new GatewayHarness();
@@ -349,10 +348,13 @@ public sealed class LemonSqueezyWebhookTests
         Assert.Equal("5678", harness.Store.Values[OrderKey]);
     }
 
-    /// <summary>A full refund removes the record of that order, and only of that order.</summary>
+    /// <summary>
+    /// A full refund keeps the record of the order, because the host may retry the last refund after its answer was
+    /// lost and must still find the order; a notice for another order never replaces it.
+    /// </summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]
-    public async Task HandleAsync_AFullRefundNotice_RemovesTheRecordOfThatOrderOnly()
+    public async Task HandleAsync_AFullRefundNotice_KeepsTheRecordOfTheOrder()
     {
         using var harness = new GatewayHarness();
         await DeliverAsync(harness, LemonSqueezySamples.Webhook());
@@ -361,18 +363,17 @@ public sealed class LemonSqueezyWebhookTests
         var full = LemonSqueezySamples.Webhook(eventName: "\"order_refunded\"", status: "\"refunded\"");
 
         await DeliverAsync(harness, other);
-        var keptForTheOther = harness.Store.Values.ContainsKey(OrderKey);
         var reply = await DeliverAsync(harness, full);
 
-        Assert.True(keptForTheOther);
         Assert.Equal((int)HttpStatusCode.OK, reply.Status);
-        Assert.Empty(harness.Store.Values);
+        Assert.Equal(LemonSqueezySamples.OrderId, harness.Store.Values[OrderKey]);
+        Assert.DoesNotContain(harness.Store.Operations, op => op.StartsWith("remove", StringComparison.Ordinal));
     }
 
-    /// <summary>A full refund notice for an order nothing was recorded for writes nothing.</summary>
+    /// <summary>A full refund notice for an order nothing was recorded for fills the gap.</summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]
-    public async Task HandleAsync_AFullRefundNoticeForAnUnrecordedOrder_WritesNothing()
+    public async Task HandleAsync_AFullRefundNoticeForAnUnrecordedOrder_FillsTheGap()
     {
         using var harness = new GatewayHarness();
 
@@ -380,7 +381,27 @@ public sealed class LemonSqueezyWebhookTests
             harness, LemonSqueezySamples.Webhook(eventName: "\"order_refunded\"", status: "\"refunded\""));
 
         Assert.Equal((int)HttpStatusCode.OK, reply.Status);
-        Assert.Equal(0, harness.Store.Writes);
+        Assert.Equal(LemonSqueezySamples.OrderId, harness.Store.Values[OrderKey]);
+    }
+
+    /// <summary>
+    /// An order_created delivery that is replayed late, after a later order was recorded for the same checkout, never
+    /// puts the earlier order back.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task HandleAsync_AReplayOfAnEarlierOrder_NeverReplacesALaterOne()
+    {
+        using var harness = new GatewayHarness();
+        await DeliverAsync(harness, LemonSqueezySamples.Webhook(id: "\"5678\""));
+        var writes = harness.Store.Writes;
+
+        var reply = await DeliverAsync(harness, LemonSqueezySamples.Webhook());
+
+        Assert.Equal((int)HttpStatusCode.OK, reply.Status);
+        Assert.Equal("5678", harness.Store.Values[OrderKey]);
+        Assert.Equal(writes, harness.Store.Writes);
+        Assert.Empty(harness.Logger.Entries.Where(e => e.Level == LogLevel.Information));
     }
 
     /// <summary>A body that is not a JSON delivery, however it is signed, is refused.</summary>

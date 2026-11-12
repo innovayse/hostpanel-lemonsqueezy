@@ -27,9 +27,6 @@ internal enum LemonSqueezyRejection
     /// <summary>An answer is not for the checkout or order that was asked for, or not of this store and mode.</summary>
     AnswerForAnotherResource = 7,
 
-    /// <summary>The checkout exists in the other mode, which is a setup mistake the administrator must see.</summary>
-    OtherModeHasPayment = 8,
-
     /// <summary>No order is recorded for the checkout yet, so it cannot be refunded.</summary>
     OrderNotRecorded = 9,
 
@@ -50,4 +47,13 @@ internal enum LemonSqueezyRejection
 
     /// <summary>Lemon Squeezy did not confirm the refund.</summary>
     RefundNotConfirmed = 15,
+
+    /// <summary>
+    /// A refund was started earlier and its outcome is not known, so it is not sent again; an administrator checks the
+    /// order in Lemon Squeezy.
+    /// </summary>
+    RefundOutcomeUnclear = 16,
+
+    /// <summary>The host used one refund id for two different amounts.</summary>
+    RefundChanged = 17,
 }

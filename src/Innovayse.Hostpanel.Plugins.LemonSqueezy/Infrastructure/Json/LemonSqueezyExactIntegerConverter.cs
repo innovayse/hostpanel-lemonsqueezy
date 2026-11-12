@@ -1,7 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure.Serialization;
+namespace Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure.Json;
 
 /// <summary>
 /// Reads an amount or an id as a whole number, exactly. A value that is not a JSON number, has a fraction or an

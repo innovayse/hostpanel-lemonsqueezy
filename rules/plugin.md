@@ -19,6 +19,9 @@ src/Innovayse.Hostpanel.Plugins.<Name>/
   Infrastructure/              everything that touches the outside world
     Configuration/             setting keys and client options
     Dtos/                      the vendor's JSON shapes, mapped to Domain types before they leave
+    Http/                      the API client, its endpoints, request bodies, operation names and error allow lists
+    Json/                      the serializer options, the exact integer converter and the custom data reader
+    Webhooks/                  the reader of a delivery's body
     Exceptions/                typed vendor failures
       Enums/                   the kinds of failure, with explicit values, so a caller tells them apart
 tests/Innovayse.Hostpanel.Plugins.<Name>.Tests/   mirrors src/, plus Architecture/ and Support/

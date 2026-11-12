@@ -44,12 +44,13 @@ internal sealed class LemonSqueezyOrderLocator
     /// <param name="ct">Cancellation token.</param>
     /// <returns>
     /// Unknown when Lemon Squeezy does not know the checkout, a mismatch when the answer cannot be trusted, otherwise
-    /// the checkout with the order id when the webhook has recorded one.
+    /// the checkout with the record of its order when the webhook has recorded one.
     /// </returns>
     /// <exception cref="Exception">
     /// A failure of the call to Lemon Squeezy: it refused the call, or could not be reached in time. It is never read
     /// as a state.
     /// </exception>
+    /// <exception cref="LemonSqueezyStoreException">The plugin store failed.</exception>
     public async Task<LemonSqueezyLocation> FindAsync(string checkoutId, CancellationToken ct)
     {
         var checkout = await _api.GetCheckoutAsync(checkoutId, ct);
@@ -71,7 +72,7 @@ internal sealed class LemonSqueezyOrderLocator
             return new LemonSqueezyLocation(LemonSqueezyLocationKind.Mismatch, null, null, null);
         }
 
-        var orderId = await _orders.FindAsync(orderNumber, ct);
-        return new LemonSqueezyLocation(LemonSqueezyLocationKind.Located, checkout, orderNumber, orderId);
+        var recorded = await _orders.FindAsync(orderNumber, ct);
+        return new LemonSqueezyLocation(LemonSqueezyLocationKind.Located, checkout, orderNumber, recorded);
     }
 }

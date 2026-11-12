@@ -26,7 +26,7 @@ public sealed class LemonSqueezyOrderStoreTests
 
         Assert.Equal(LemonSqueezyRecordOutcome.Recorded, outcome);
         Assert.Equal("1234", store.Values[Key]);
-        Assert.Equal("1234", await orders.FindAsync(Number, CancellationToken.None));
+        Assert.Equal("1234", (await orders.FindAsync(Number, CancellationToken.None))?.OrderId);
         Assert.Equal("set " + Key, Assert.Single(store.Operations));
     }
 
@@ -62,6 +62,70 @@ public sealed class LemonSqueezyOrderStoreTests
         Assert.Equal("1234", keptValue);
         Assert.Equal(LemonSqueezyRecordOutcome.Replaced, replaced);
         Assert.Equal("5678", store.Values[Key]);
+    }
+
+    /// <summary>
+    /// A later order replaces the earlier one, but an earlier order never replaces a later one, so a delivery that is
+    /// repeated late changes nothing.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task RecordAsync_AnEarlierOrderAfterALaterOne_NeverReplacesIt()
+    {
+        var store = new FakePluginStore();
+        var orders = new LemonSqueezyOrderStore(store);
+        await orders.RecordAsync(Number, "5678", true, CancellationToken.None);
+        var writes = store.Writes;
+
+        var outcome = await orders.RecordAsync(Number, "1234", true, CancellationToken.None);
+
+        Assert.Equal(LemonSqueezyRecordOutcome.KeptOther, outcome);
+        Assert.Equal("5678", store.Values[Key]);
+        Assert.Equal(writes, store.Writes);
+    }
+
+    /// <summary>
+    /// The journal of a refund is written into the record of the order, found again, and cleared without touching the
+    /// order id.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task StartRefundAsync_TheJournal_IsKeptInTheRecordUntilItIsCleared()
+    {
+        var store = new FakePluginStore();
+        var orders = new LemonSqueezyOrderStore(store);
+        await orders.RecordAsync(Number, "1234", false, CancellationToken.None);
+        var recorded = await orders.FindAsync(Number, CancellationToken.None);
+
+        await orders.StartRefundAsync(Number, recorded!, "refund-0001", 500, CancellationToken.None);
+        var started = await orders.FindAsync(Number, CancellationToken.None);
+        await orders.ClearRefundAsync(Number, started!, CancellationToken.None);
+        var cleared = await orders.FindAsync(Number, CancellationToken.None);
+
+        Assert.Equal("1234", started?.OrderId);
+        Assert.Equal(LemonSqueezyOrderRecords.RefundKey("refund-0001"), started?.Refund?.RefundKey);
+        Assert.Equal(500, started?.Refund?.AmountMinor);
+        Assert.Equal("1234", cleared?.OrderId);
+        Assert.Null(cleared?.Refund);
+        Assert.Equal("1234", store.Values[Key]);
+    }
+
+    /// <summary>
+    /// Every failure of the store is raised as a store failure that names only the type of the original exception.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task RecordAsync_AStoreThatFails_IsRaisedAsAStoreFailureWithoutItsText()
+    {
+        var store = new FakePluginStore { FailWrites = true };
+        var orders = new LemonSqueezyOrderStore(store);
+
+        var failure = await Assert.ThrowsAsync<LemonSqueezyStoreException>(
+            () => orders.RecordAsync(Number, "1234", false, CancellationToken.None));
+
+        Assert.Equal("InvalidOperationException", failure.CauseType);
+        Assert.DoesNotContain("SECRET-STORE-DETAIL", failure.ToString(), StringComparison.Ordinal);
+        Assert.Null(failure.InnerException);
     }
 
     /// <summary>An entry that cannot be read as an order id is treated as absent and written over.</summary>

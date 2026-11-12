@@ -1,9 +1,9 @@
 using System.Text;
 using Innovayse.Hostpanel.Plugins.LemonSqueezy.Domain;
-using Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure;
+using Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure.Webhooks;
 using Innovayse.Hostpanel.Plugins.LemonSqueezy.Tests.Support;
 
-namespace Innovayse.Hostpanel.Plugins.LemonSqueezy.Tests.Infrastructure;
+namespace Innovayse.Hostpanel.Plugins.LemonSqueezy.Tests.Infrastructure.Webhooks;
 
 /// <summary>The webhook reader takes only the members the plugin uses, exactly as sent.</summary>
 public sealed class LemonSqueezyWebhookReaderTests

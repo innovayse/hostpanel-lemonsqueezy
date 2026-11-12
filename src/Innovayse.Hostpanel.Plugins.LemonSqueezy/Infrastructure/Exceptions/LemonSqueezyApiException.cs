@@ -1,4 +1,5 @@
 using System.Net;
+using Innovayse.Hostpanel.Plugins.LemonSqueezy.Domain;
 using Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure.Exceptions.Enums;
 
 namespace Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure.Exceptions;
@@ -10,7 +11,7 @@ namespace Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure.Exceptions;
 /// credential and no payer data, whatever the response held. It carries no inner exception either, because the message
 /// of a network exception can name an address or part of a request, so a timeout and a transport failure end here.
 /// </summary>
-internal sealed class LemonSqueezyApiException : Exception
+internal sealed class LemonSqueezyApiException : LemonSqueezyCallException
 {
     /// <summary>Initializes the exception.</summary>
     /// <param name="operation">What was being done, for example <c>create checkout</c>.</param>
@@ -29,7 +30,7 @@ internal sealed class LemonSqueezyApiException : Exception
         HttpStatusCode? httpStatus = null,
         string? title = null,
         string? pointer = null)
-        : base(BuildMessage(operation, kind, httpStatus, title, pointer))
+        : base(BuildMessage(operation, kind, httpStatus, title, pointer), ProvesNothingWasDone(kind))
     {
         Kind = kind;
         HttpStatus = httpStatus;
@@ -48,6 +49,19 @@ internal sealed class LemonSqueezyApiException : Exception
 
     /// <summary>Gets the source pointer from the allow list, or <see langword="null"/>.</summary>
     public string? Pointer { get; }
+
+    /// <summary>
+    /// Tells whether a kind of failure proves the request changed nothing: Lemon Squeezy answered that it refused it,
+    /// that the resource is not there, or that the key may not do it.
+    /// </summary>
+    /// <param name="kind">Why the call failed.</param>
+    /// <returns><see langword="true"/> when the request had no effect.</returns>
+    private static bool ProvesNothingWasDone(LemonSqueezyFailureKind kind)
+    {
+        return kind is LemonSqueezyFailureKind.Refused
+            or LemonSqueezyFailureKind.NotFound
+            or LemonSqueezyFailureKind.Unauthorized;
+    }
 
     /// <summary>Builds the message from the parts that are safe to show.</summary>
     /// <param name="operation">What was being done.</param>

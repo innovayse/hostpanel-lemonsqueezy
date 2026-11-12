@@ -1,6 +1,6 @@
-using Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure;
+using Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure.Http;
 
-namespace Innovayse.Hostpanel.Plugins.LemonSqueezy.Tests.Infrastructure;
+namespace Innovayse.Hostpanel.Plugins.LemonSqueezy.Tests.Infrastructure.Http;
 
 /// <summary>Titles and pointers enter a message only when they are exactly on the allow list.</summary>
 public sealed class LemonSqueezyErrorCodesTests
@@ -37,6 +37,7 @@ public sealed class LemonSqueezyErrorCodesTests
     [InlineData("/data/attributes/custom_price")]
     [InlineData("/data/attributes/expires_at")]
     [InlineData("/data/attributes/product_options/redirect_url")]
+    [InlineData("/data/attributes/checkout_options/discount")]
     [InlineData("/data/relationships/variant")]
     [InlineData("/data/attributes/amount")]
     public void AcceptPointer_AListedPointer_IsAccepted(string pointer)

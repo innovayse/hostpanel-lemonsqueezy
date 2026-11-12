@@ -1,8 +1,8 @@
 using System.Text.Json;
-using Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure;
 using Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure.Dtos;
+using Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure.Json;
 
-namespace Innovayse.Hostpanel.Plugins.LemonSqueezy.Tests.Infrastructure;
+namespace Innovayse.Hostpanel.Plugins.LemonSqueezy.Tests.Infrastructure.Json;
 
 /// <summary>The converter reads a whole number exactly and never writes.</summary>
 public sealed class LemonSqueezyExactIntegerConverterTests

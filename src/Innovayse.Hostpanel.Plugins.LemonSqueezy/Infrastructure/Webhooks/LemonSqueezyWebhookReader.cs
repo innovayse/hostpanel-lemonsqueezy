@@ -2,8 +2,9 @@ using System.Text.Json;
 using Innovayse.Hostpanel.Plugins.LemonSqueezy.Application.Interfaces;
 using Innovayse.Hostpanel.Plugins.LemonSqueezy.Domain;
 using Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure.Dtos;
+using Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure.Json;
 
-namespace Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure;
+namespace Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure.Webhooks;
 
 /// <summary>Reads the body of a webhook delivery into the members the plugin uses.</summary>
 internal sealed class LemonSqueezyWebhookReader : ILemonSqueezyWebhookReader

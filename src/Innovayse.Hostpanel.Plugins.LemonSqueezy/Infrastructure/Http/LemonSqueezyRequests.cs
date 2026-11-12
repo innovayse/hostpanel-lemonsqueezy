@@ -2,8 +2,9 @@ using System.Globalization;
 using System.Text.Json;
 using Innovayse.Hostpanel.Plugins.LemonSqueezy.Domain;
 using Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure.Dtos;
+using Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure.Json;
 
-namespace Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure;
+namespace Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure.Http;
 
 /// <summary>
 /// Builds the JSON:API request bodies of the calls this plugin makes, from the records of the plugin.
@@ -36,6 +37,7 @@ internal static class LemonSqueezyRequests
                 new LemonSqueezyCheckoutRequestAttributesWire(
                     order.AmountMinor,
                     new LemonSqueezyProductOptionsWire(order.ProductName, order.ReturnUrl, [order.VariantId]),
+                    new LemonSqueezyCheckoutOptionsWire(Discount: false),
                     new LemonSqueezyCustomDataWire(
                         new Dictionary<string, string> { [LemonSqueezyOrderLink.CustomDataKey] = order.OrderNumber }),
                     order.ExpiresAt.UtcDateTime.ToString(ExpiryFormat, CultureInfo.InvariantCulture),

@@ -1,6 +1,6 @@
 using Innovayse.Hostpanel.Plugins.LemonSqueezy.Domain;
 
-namespace Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure;
+namespace Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure.Http;
 
 /// <summary>The addresses of the Lemon Squeezy API this plugin calls.</summary>
 internal static class LemonSqueezyEndpoints

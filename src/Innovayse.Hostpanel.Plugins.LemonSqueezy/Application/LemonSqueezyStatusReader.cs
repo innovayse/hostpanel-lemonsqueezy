@@ -27,7 +27,7 @@ internal sealed class LemonSqueezyStatusReader
     /// <summary>Finds the order of a checkout.</summary>
     private readonly LemonSqueezyOrderLocator _locator;
 
-    /// <summary>The orders the webhook recorded, from which a final order is removed.</summary>
+    /// <summary>The orders the webhook recorded, from which an order that failed is removed.</summary>
     private readonly LemonSqueezyOrderStore _orders;
 
     /// <summary>The store, mode and currency every answer is checked against.</summary>
@@ -71,6 +71,7 @@ internal sealed class LemonSqueezyStatusReader
     /// a state, so the host asks again.
     /// </exception>
     /// <exception cref="ArgumentOutOfRangeException">The order status read is not a defined status.</exception>
+    /// <exception cref="LemonSqueezyStoreException">The plugin store failed.</exception>
     public async Task<GatewayPaymentStatus?> ReadAsync(string checkoutId, CancellationToken ct)
     {
         var location = await _locator.FindAsync(checkoutId, ct);
@@ -84,7 +85,7 @@ internal sealed class LemonSqueezyStatusReader
             return Pending(LemonSqueezyCheckoutState.Unknown);
         }
 
-        if (location.OrderId is not { } orderId)
+        if (location.Order is not { OrderId: var orderId })
         {
             return WithoutOrder(checkout);
         }
@@ -115,17 +116,30 @@ internal sealed class LemonSqueezyStatusReader
                 return new GatewayPaymentStatus(GatewayPaymentState.Pending, null, status.ToString());
             case LemonSqueezyOrderStatus.Failed:
             case LemonSqueezyOrderStatus.Fraudulent:
-            case LemonSqueezyOrderStatus.Refunded:
-                _logger.LogWarning(
-                    "Lemon Squeezy order {OrderId} ended with status {Status}, so it is reported as declined; the "
-                    + "host may have credited it earlier",
-                    orderId,
-                    status);
+                LogDeclined(orderId, status);
+                // No refund can follow an order that failed or was fraudulent, so its record is worth no key.
                 await _orders.RemoveAsync(orderNumber, orderId, ct);
+                return new GatewayPaymentStatus(GatewayPaymentState.Declined, null, status.ToString());
+            case LemonSqueezyOrderStatus.Refunded:
+                LogDeclined(orderId, status);
+                // The record stays: the host may retry the last refund after its answer was lost, and the retry
+                // needs the order to answer the same reference.
                 return new GatewayPaymentStatus(GatewayPaymentState.Declined, null, status.ToString());
             default:
                 throw new ArgumentOutOfRangeException(nameof(status), status, "Unknown order status.");
         }
+    }
+
+    /// <summary>Logs that an order ended without being paid.</summary>
+    /// <param name="orderId">The order id.</param>
+    /// <param name="status">The final status of the order.</param>
+    private void LogDeclined(string orderId, LemonSqueezyOrderStatus status)
+    {
+        _logger.LogWarning(
+            "Lemon Squeezy order {OrderId} ended with status {Status}, so it is reported as declined; the host may "
+            + "have credited it earlier",
+            orderId,
+            status);
     }
 
     /// <summary>Builds a pending state for an answer that cannot be trusted.</summary>

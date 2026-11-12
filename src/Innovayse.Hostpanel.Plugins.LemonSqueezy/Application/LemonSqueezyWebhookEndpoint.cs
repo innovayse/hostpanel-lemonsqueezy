@@ -12,9 +12,8 @@ namespace Innovayse.Hostpanel.Plugins.LemonSqueezy.Application;
 
 /// <summary>
 /// Receives the Lemon Squeezy webhook the host forwards to the plugin's callback route. It changes one thing only: it
-/// records which order belongs to a checkout of this plugin, or removes the record of an order that was refunded in
-/// full. It never decides the state of a payment: that is the host's polling of
-/// <see cref="LemonSqueezyPaymentGateway.GetStatusAsync"/>, which reads the order from the API.
+/// records which order belongs to a checkout of this plugin. It never decides the state of a payment: that is the
+/// host's polling of <see cref="LemonSqueezyPaymentGateway.GetStatusAsync"/>, which reads the order from the API.
 /// </summary>
 /// <remarks>
 /// Nothing is written before the delivery has passed verification: the signature must be the HMAC SHA-256 of the raw
@@ -23,7 +22,7 @@ namespace Innovayse.Hostpanel.Plugins.LemonSqueezy.Application;
 /// acknowledged and not recorded, so the other orders of the store never use up the store of the plugin. Lemon Squeezy
 /// retries a delivery that is not answered 200, so an event the plugin does not act on is still acknowledged, and only
 /// a delivery that fails verification, or reaches a plugin with no usable secret, is refused with 400. A delivery that
-/// cannot be recorded because the store refuses the write (it is full, for one) is answered 503, so Lemon Squeezy
+/// cannot be recorded because the store fails (it is full, for one) is answered 503, so Lemon Squeezy
 /// delivers it again; its retries last a few minutes, so a store that stays full loses the record of that order.
 /// </remarks>
 internal sealed class LemonSqueezyWebhookEndpoint
@@ -176,12 +175,12 @@ internal sealed class LemonSqueezyWebhookEndpoint
         {
             await ApplyAsync(name, LemonSqueezyStatusWords.Order(delivery.Status), delivery.OrderNumber, orderId, ct);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (LemonSqueezyStoreException ex)
         {
-            // The store refuses a write when it is full or unavailable. Only the type is reported: a message could
-            // repeat what was written.
+            // The store refuses a write when it is full or unavailable. Only the type of its exception is reported: a
+            // message could repeat what was written. A fault of the plugin's own code is not caught here.
             _logger.LogWarning(
-                "A Lemon Squeezy order could not be recorded in the plugin store: {Reason}", ex.GetType().Name);
+                "A Lemon Squeezy order could not be recorded in the plugin store: {Reason}", ex.CauseType);
             return Text(HttpStatusCode.ServiceUnavailable, StoreUnavailable);
         }
 
@@ -231,13 +230,14 @@ internal sealed class LemonSqueezyWebhookEndpoint
             && delivery.TestMode == LemonSqueezyModes.TestFlag(environment.Mode);
     }
 
-    /// <summary>Records or removes the order of a checkout, as the event and the status of the order say.</summary>
+    /// <summary>Records the order of a checkout, as the event and the status of the order say.</summary>
     /// <param name="name">The event.</param>
     /// <param name="status">The status of the order as the delivery reports it.</param>
     /// <param name="orderNumber">The host's order number, already checked.</param>
     /// <param name="orderId">The order id, already checked.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>A task that completes when the store has been changed, or when nothing needed changing.</returns>
+    /// <exception cref="LemonSqueezyStoreException">The plugin store failed.</exception>
     /// <exception cref="ArgumentOutOfRangeException">
     /// <paramref name="name"/> is not an event the plugin acts on.
     /// </exception>
@@ -257,10 +257,9 @@ internal sealed class LemonSqueezyWebhookEndpoint
         switch (name)
         {
             case LemonSqueezyWebhookEvent.OrderCreated:
-                if (status != LemonSqueezyOrderStatus.Refunded
-                    && await _orders.RecordAsync(orderNumber, orderId, true, ct) == LemonSqueezyRecordOutcome.Replaced)
+                if (await _orders.RecordAsync(orderNumber, orderId, true, ct) == LemonSqueezyRecordOutcome.Replaced)
                 {
-                    // A new order replaces an earlier one of the same checkout, which may be one that failed.
+                    // A later order replaces an earlier one of the same checkout, which may be one that failed.
                     _logger.LogInformation(
                         "A Lemon Squeezy order {OrderId} replaced the order an earlier delivery recorded for the "
                         + "same checkout",
@@ -269,16 +268,9 @@ internal sealed class LemonSqueezyWebhookEndpoint
 
                 return;
             case LemonSqueezyWebhookEvent.OrderRefunded:
-                if (status == LemonSqueezyOrderStatus.Refunded)
-                {
-                    await _orders.RemoveAsync(orderNumber, orderId, ct);
-                }
-                else
-                {
-                    // A refund notice only fills a gap; it never replaces the order a checkout already names.
-                    await _orders.RecordAsync(orderNumber, orderId, false, ct);
-                }
-
+                // A refund notice only fills a gap; it never replaces the order a checkout already names, and a full
+                // refund does not remove it, because the host may retry the last refund.
+                await _orders.RecordAsync(orderNumber, orderId, false, ct);
                 return;
             case LemonSqueezyWebhookEvent.Unknown:
             default:

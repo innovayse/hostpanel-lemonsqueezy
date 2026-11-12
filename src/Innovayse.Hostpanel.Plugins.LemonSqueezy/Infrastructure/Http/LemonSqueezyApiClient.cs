@@ -7,9 +7,10 @@ using Innovayse.Hostpanel.Plugins.LemonSqueezy.Domain;
 using Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure.Dtos;
 using Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure.Exceptions;
 using Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure.Exceptions.Enums;
+using Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure.Json;
 using Microsoft.Extensions.Logging;
 
-namespace Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure;
+namespace Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure.Http;
 
 /// <summary>
 /// Low-level HTTP client for the Lemon Squeezy API calls this plugin uses: checkouts, orders and refunds. It turns
@@ -255,7 +256,7 @@ internal sealed class LemonSqueezyApiClient : ILemonSqueezyApi
             buffer.Write(chunk, 0, read);
         }
 
-        return Encoding.UTF8.GetString(buffer.ToArray());
+        return Encoding.UTF8.GetString(buffer.GetBuffer().AsSpan(0, (int)buffer.Length));
     }
 
     /// <summary>
@@ -298,6 +299,7 @@ internal sealed class LemonSqueezyApiClient : ILemonSqueezyApi
         var kind = status switch
         {
             HttpStatusCode.NotFound => LemonSqueezyFailureKind.NotFound,
+            HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => LemonSqueezyFailureKind.Unauthorized,
             HttpStatusCode.TooManyRequests => LemonSqueezyFailureKind.RateLimited,
             >= HttpStatusCode.InternalServerError => LemonSqueezyFailureKind.ServerError,
             _ => LemonSqueezyFailureKind.Refused,

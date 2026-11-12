@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-namespace Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure;
+namespace Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure.Json;
 
 /// <summary>
 /// The one set of JSON options of the plugin. They are the plain defaults: property names are matched exactly as the

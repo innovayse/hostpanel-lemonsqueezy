@@ -1,4 +1,4 @@
-using Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure;
+using Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure.Http;
 using Microsoft.Extensions.Time.Testing;
 
 namespace Innovayse.Hostpanel.Plugins.LemonSqueezy.Tests.Support;

@@ -132,8 +132,9 @@ public sealed class LemonSqueezyRefundTests
     }
 
     /// <summary>
-    /// A repeat of a refund that happened, whether the first call timed out or the host crashed, is recognised by the
-    /// refunded total, answers the same reference and sends nothing.
+    /// A refund the order already shows, though this plugin has no record of sending it, is taken as made: it answers
+    /// the same reference, sends nothing and logs a warning, because the reference is then no proof that the plugin
+    /// refunded anything (a refund in the Lemon Squeezy dashboard raises the total too).
     /// </summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]
@@ -145,8 +146,8 @@ public sealed class LemonSqueezyRefundTests
 
         Assert.Equal("lsq-refund-1234-500", reference);
         Assert.Equal(0, harness.Handler.Count(HttpMethod.Post, GatewayHarness.RefundPath));
-        var information = Assert.Single(harness.Logger.Entries, e => e.Level == LogLevel.Information);
-        Assert.Contains("repeat", information.Message, StringComparison.Ordinal);
+        var warning = Assert.Single(harness.Logger.Warnings);
+        Assert.Contains("no record of sending it", warning, StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -166,6 +167,10 @@ public sealed class LemonSqueezyRefundTests
 
         Assert.Equal(first, second);
         Assert.Equal(1, harness.Handler.Count(HttpMethod.Post, GatewayHarness.RefundPath));
+        Assert.Empty(harness.Logger.Warnings);
+        Assert.Contains(
+            harness.Logger.Entries,
+            e => e.Level == LogLevel.Information && e.Message.Contains("repeat", StringComparison.Ordinal));
     }
 
     /// <summary>
@@ -187,6 +192,118 @@ public sealed class LemonSqueezyRefundTests
         Assert.Equal("Transport", failure.Kind.ToString());
         Assert.Equal("lsq-refund-1234-500", reference);
         Assert.Equal(1, harness.Handler.Count(HttpMethod.Post, GatewayHarness.RefundPath));
+    }
+
+    /// <summary>
+    /// The last refund whose answer was lost is retried after the order became fully refunded and the webhook told so:
+    /// the record of the order is kept, so the retry still answers the same reference and sends nothing.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task RefundAsync_TheLastRefundWhoseAnswerWasLost_AnswersTheSameReferenceOnTheRetry()
+    {
+        using var harness = await PreparedAsync(refundInterruption: FakeInterruptions.Transport);
+        harness.Handler.Reply(
+            HttpMethod.Get,
+            GatewayHarness.OrderPath,
+            HttpStatusCode.OK,
+            LemonSqueezySamples.Order(status: "\"refunded\"", refunded: "2500"));
+        await Assert.ThrowsAsync<LemonSqueezyApiException>(
+            () => harness.Gateway.RefundAsync(Instruction(2500), CancellationToken.None));
+        var notice = LemonSqueezySamples.Webhook(eventName: "\"order_refunded\"", status: "\"refunded\"");
+        await harness.Gateway.HandleAsync(LemonSqueezySamples.SignedDelivery(notice), CancellationToken.None);
+
+        var reference = await harness.Gateway.RefundAsync(Instruction(2500), CancellationToken.None);
+
+        Assert.Equal("lsq-refund-1234-2500", reference);
+        Assert.Equal(1, harness.Handler.Count(HttpMethod.Post, GatewayHarness.RefundPath));
+        Assert.StartsWith(LemonSqueezySamples.OrderId, harness.Store.Values[OrderKey], StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The refund id and the amount are written to the record of the order before the request goes out, and stay when
+    /// the outcome is unknown, so a retry that still sees the old total sends nothing and is raised as unclear.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task RefundAsync_ARetryWhileTheOrderStillShowsTheOldTotal_SendsNothingAndIsUnclear()
+    {
+        var journalBeforeTheRequest = false;
+        GatewayHarness? current = null;
+        using var harness = await PreparedAsync(refundInterruption: async ct =>
+        {
+            journalBeforeTheRequest = current!.Store.Values[OrderKey].StartsWith("1234;", StringComparison.Ordinal);
+            await FakeInterruptions.Transport(ct);
+        });
+        current = harness;
+        await Assert.ThrowsAsync<LemonSqueezyApiException>(
+            () => harness.Gateway.RefundAsync(Instruction(), CancellationToken.None));
+
+        var unclear = await Assert.ThrowsAsync<LemonSqueezyRejectedException>(
+            () => harness.Gateway.RefundAsync(Instruction(), CancellationToken.None));
+
+        Assert.True(journalBeforeTheRequest);
+        Assert.Equal("RefundOutcomeUnclear", unclear.Rejection.ToString());
+        Assert.Equal(1, harness.Handler.Count(HttpMethod.Post, GatewayHarness.RefundPath));
+        Assert.Contains("not sent again", Assert.Single(harness.Logger.Warnings.Where(
+            w => w.Contains("refund-0001", StringComparison.Ordinal))), StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A refusal by Lemon Squeezy proves the refund was not made, so its journal is cleared and the retry sends it.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task RefundAsync_ARefusedRefund_ClearsTheJournalAndTheRetryIsSent()
+    {
+        using var harness = await PreparedAsync(
+            refund: LemonSqueezySamples.Error("Unprocessable Entity", "/data/attributes/amount"),
+            refundStatus: HttpStatusCode.UnprocessableEntity);
+        harness.Handler.Reply(
+            HttpMethod.Post, GatewayHarness.RefundPath, HttpStatusCode.OK, LemonSqueezySamples.Order(refunded: "500"));
+        await Assert.ThrowsAsync<LemonSqueezyApiException>(
+            () => harness.Gateway.RefundAsync(Instruction(), CancellationToken.None));
+        var cleared = harness.Store.Values[OrderKey];
+
+        var reference = await harness.Gateway.RefundAsync(Instruction(), CancellationToken.None);
+
+        Assert.Equal(LemonSqueezySamples.OrderId, cleared);
+        Assert.Equal("lsq-refund-1234-500", reference);
+        Assert.Equal(2, harness.Handler.Count(HttpMethod.Post, GatewayHarness.RefundPath));
+    }
+
+    /// <summary>A store that cannot take the journal sends nothing.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task RefundAsync_AStoreThatCannotTakeTheJournal_SendsNothing()
+    {
+        using var harness = await PreparedAsync();
+        harness.Store.FailWrites = true;
+
+        var failure = await Assert.ThrowsAsync<LemonSqueezyStoreException>(
+            () => harness.Gateway.RefundAsync(Instruction(), CancellationToken.None));
+
+        Assert.Equal("InvalidOperationException", failure.CauseType);
+        Assert.Equal(0, harness.Handler.Count(HttpMethod.Post, GatewayHarness.RefundPath));
+    }
+
+    /// <summary>One refund id used for two amounts is refused, whatever the order shows.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task RefundAsync_OneRefundIdForTwoAmounts_IsRefused()
+    {
+        using var harness = await PreparedAsync();
+        var journal = new LemonSqueezyRefundStart(LemonSqueezyOrderRecords.RefundKey("refund-0001"), 400);
+        await harness.Store.SetAsync(
+            OrderKey,
+            LemonSqueezyOrderRecords.Write(new LemonSqueezyOrderRecord(LemonSqueezySamples.OrderId, journal)),
+            CancellationToken.None);
+
+        var refusal = await Assert.ThrowsAsync<LemonSqueezyRejectedException>(
+            () => harness.Gateway.RefundAsync(Instruction(), CancellationToken.None));
+
+        Assert.Equal("RefundChanged", refusal.Rejection.ToString());
+        Assert.Equal(0, harness.Handler.Count(HttpMethod.Post, GatewayHarness.RefundPath));
     }
 
     /// <summary>A refund that times out is raised by the injected clock, never reported as done.</summary>

@@ -1,7 +1,7 @@
 using System.Text.Json;
 using Innovayse.Hostpanel.Plugins.LemonSqueezy.Domain;
 
-namespace Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure;
+namespace Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure.Json;
 
 /// <summary>
 /// Reads the custom data Lemon Squeezy returns, in a checkout and in a webhook alike. It is the one place that knows

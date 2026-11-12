@@ -19,7 +19,7 @@ A payment gateway plugin for [Hostpanel](https://github.com/innovayse/hostpanel)
 
 | Host operation | Lemon Squeezy API | Notes |
 |---|---|---|
-| Start a payment | `POST /v1/checkouts` | A checkout on the configured variant with `custom_price` set to the invoice amount in cents, `checkout_data.custom.hostpanel_order` set to the host order number, `product_options.redirect_url` set to the host return address (it must be an absolute `https` address), `product_options.name` set to the invoice text or else the order number (cut to 100 characters, a limit the plugin chose because the reference states none), `product_options.enabled_variants` set to the one variant, `expires_at` 24 hours after the call (`LemonSqueezyPaymentGateway.CheckoutLifetime`), and `test_mode` matching the mode. The checkout id, a UUID, is the gateway order id. Before the payer is sent anywhere, the answer must carry a UUID id, the configured store and variant, the test flag of the mode, the price that was asked for and the order number that was sent, and the page address must be an `https` address on exactly one name below `lemonsqueezy.com` (not the API host, default port, no user information). Anything else is refused. The language of the instruction is not sent. |
+| Start a payment | `POST /v1/checkouts` | A checkout on the configured variant with `custom_price` set to the invoice amount in cents, `checkout_data.custom.hostpanel_order` set to the host order number, `product_options.redirect_url` set to the host return address (it must be an absolute `https` address), `product_options.name` set to the invoice text or else the order number (cut to 100 characters, a limit the plugin chose because the reference states none), `product_options.enabled_variants` set to the one variant, `checkout_options.discount` set to `false` (the reference says `false` hides the discount code field; a discount would change the total, so the order would not match the price of the checkout and stay pending), `expires_at` 24 hours after the call (`LemonSqueezyPaymentGateway.CheckoutLifetime`), and `test_mode` matching the mode. The checkout id, a UUID, is the gateway order id. Before the payer is sent anywhere, the answer must carry a UUID id, the configured store and variant, the test flag of the mode, the price that was asked for and the order number that was sent, and the page address must be an `https` address on exactly one name below `lemonsqueezy.com` (not the API host, default port, no user information). Anything else is refused. The language of the instruction is not sent. |
 | Read the status | `GET /v1/checkouts/{id}`, then the store, then `GET /v1/orders/{id}` | See "How an order is found" and "Payment states". |
 | Refund | `GET` checkout, `GET` order, then `POST /v1/orders/{id}/refund` | Full or partial, only for a paid order. See "Refunds". |
 | Cancel | not supported | The plugin does not implement `IPaymentCancelPlugin`. |
@@ -48,21 +48,20 @@ A status read fetches the checkout (which carries the order number and the expir
 
 Then, by event and order status:
 
-- `order_created`: recorded, and a new order for the same order number replaces an earlier one (the earlier one may be an order that failed). An order that failed, was judged fraudulent or is refunded is not recorded.
-- `order_refunded` with a partial refund: recorded only when nothing is recorded yet, never replacing.
-- `order_refunded` with a full refund (`refunded`): the record of that order is removed, and only when it names that order.
+- `order_created`: recorded, and a later order for the same order number replaces an earlier one (the earlier one may be an order that failed). The write is conditional: an order is replaced only by an order with a larger id, which is how the plugin reads "later" (the ids of orders grow with time), so a delivery of `order_created` that is replayed late never puts an older order back. An order that failed or was judged fraudulent is not recorded.
+- `order_refunded`, partial or full: recorded only when nothing is recorded yet, never replacing.
 
 The body of a webhook is never trusted for money: it decides which order to look at and nothing else.
 
-The answer is 200 for an accepted delivery, 400 for a refused one and 503 when the store refuses the write. Lemon Squeezy retries a delivery that is not answered 200, up to three more times with exponential backoff (5, 25 and 125 seconds, per its documentation).
+The answer is 200 for an accepted delivery, 400 for a refused one and 503 when a call to the plugin store fails. Only a store failure is answered 503: every failure of a store call is wrapped in one typed exception, and a fault in the plugin's own code is not caught, so it is never mistaken for a full store. Lemon Squeezy retries a delivery that is not answered 200, up to three more times with exponential backoff (5, 25 and 125 seconds, per its documentation).
 
 ### What the store holds, and the limit
 
 - A key is written when an order is recorded, once per payment attempt, and nowhere else. A checkout nobody paid never uses a key.
-- A key is removed when the order is refunded in full (by the webhook) or when a status read finds the order failed, fraudulent or refunded.
-- The plugin store has no listing and no expiry, and the host caps a plugin at a fixed number of keys (1000 at the time of writing; each value is a short number, far below the size cap). So the key of a paid order that is not refunded in full stays: a refund needs it, and nothing can find it later to remove it. **The honest throughput limit is therefore about one thousand paid orders that are not refunded in full, over the life of the installation.** When the cap is reached the write fails, the webhook answers 503 and logs a warning, and Lemon Squeezy retries for a few minutes. An order that cannot be recorded in that time is not found by a status read: its checkout stays pending, then is declined one hour after it expired, although the payer paid. The order is then reconciled by hand in Lemon Squeezy. The limit goes away when the plugin store gets a listing or an expiry; until then, watch for the 503 warning.
+- A key is removed only when no refund can follow: when a status read finds the order failed or fraudulent. A fully refunded order keeps its key, because the host may retry the last refund after its answer was lost, and the retry must find the order to answer the same reference. A checkout that was never paid has no key (the webhook records an order only), so there is nothing to remove when it is declined after it expired.
+- The plugin store has no listing and no expiry, and the host caps a plugin at a fixed number of keys (1000 at the time of writing; each value is a short number, far below the size cap). So the key of a paid order stays, refunded in full or not: a refund or the retry of one needs it, and nothing can find it later to remove it. **The honest throughput limit is therefore about one thousand paid orders over the life of the installation.** When the cap is reached the write fails, the webhook answers 503 and logs a warning, and Lemon Squeezy retries for a few minutes. An order that cannot be recorded in that time is not found by a status read: its checkout stays pending, then is declined one hour after it expired, although the payer paid. The order is then reconciled by hand in Lemon Squeezy. The limit goes away when the plugin store gets a listing or an expiry; until then, watch for the 503 warning.
 - The store is deliberately not emptied at the expiry of a checkout: an entry exists only for an order Lemon Squeezy reported, and a refund of that order may come long after the checkout expired.
-- A delivery of `order_created` that is retried after the order was refunded in full can record an order that is already final. A later status read removes it; if nobody reads it, it keeps one key.
+- The store has no compare and set, so two writes of one key at the same moment may overwrite each other; the host's claim on a refund and the retries of Lemon Squeezy make that rare, and it is not enforced by the plugin.
 
 ## Payment states
 
@@ -75,7 +74,7 @@ The state is read from the API every time, and only the order says whether money
 | No order recorded, checkout expired more than an hour ago | `Declined` | `Expired` | |
 | Order `pending` or an unknown word | `Pending` | `Pending` or `Unknown` | Never read as success. |
 | Order `partial_refund` | `Pending` | `PartialRefund` | Only an order that is `paid` counts as paid. A warning is logged. |
-| Order `failed`, `fraudulent` or `refunded` | `Declined` | `Failed`, `Fraudulent` or `Refunded` | The record is removed. A warning is logged, because the host may have credited it earlier. |
+| Order `failed`, `fraudulent` or `refunded` | `Declined` | `Failed`, `Fraudulent` or `Refunded` | A warning is logged, because the host may have credited it earlier. The record is removed for `failed` and `fraudulent` only; a `refunded` order keeps it for the retry of the last refund. |
 | Lemon Squeezy does not know the checkout | `Declined` | `NotFound` | See below. |
 | An answer that does not check out | `Pending` | `Unknown` | A warning is logged and nothing is credited. |
 
@@ -83,7 +82,11 @@ Lemon Squeezy words are read by exact match with the lower case, underscore sepa
 
 An order that says `paid` is still pending, with a warning, unless the order is the one asked for, of the configured store, in the configured currency, with the test flag of the mode, and its total is a positive whole number equal to the `custom_price` the checkout reports. The total includes tax, so a store that adds tax on top of the price will never match: price the product tax inclusive, or the store must collect no tax on these checkouts.
 
-A checkout under the key of the mode that Lemon Squeezy does not know is declined, unless the other mode is set up and its key knows the checkout: then the plugin raises a clear mode mismatch, because the payment was made in the other mode. Every other failure (401, 403, 422, 429, 5xx, a timeout, a broken connection) is raised and never read as a state, so the host asks again.
+A checkout that Lemon Squeezy does not know under the key of the configured mode is declined, as the SDK defines for a session the gateway does not know. The other mode's key is never tried, so a test key never touches live and the reverse; a payment made in the other mode is therefore indistinguishable from a checkout that does not exist, and the administrator finds it by the mode in use.
+
+`Declined` after the expiry cannot tell a checkout nobody paid from one whose payment was made but whose webhook delivery was lost or failed (see the limit above): in both cases no order is recorded. A paid order whose delivery was lost is reconciled by hand in Lemon Squeezy.
+
+Every other failure (401, 403, 422, 429, 5xx, a timeout, a broken connection) is raised and never read as a state, so the host asks again.
 
 ## Refunds
 
@@ -91,16 +94,24 @@ A checkout under the key of the mode that Lemon Squeezy does not know is decline
 - Lemon Squeezy takes no idempotency key. The order reports `refunded_amount`, the total refunded so far. When that already reaches the host's `AlreadyRefundedMinor` plus this amount, the refund is a repeat of one that happened, and nothing is sent. So the same refund asked twice, or retried after a timeout or a crash, is sent at most once.
 - Otherwise the amount is checked (the order total must cover the amount already refunded plus this refund, and the amount must not exceed what is left) and `POST /v1/orders/{id}/refund` is sent once with `data.attributes.amount`. The answer must be the same order with a `refunded_amount` that reflects the refund, or the refund is raised as not confirmed.
 - The API answers a refund with the order, not with a refund, so there is no refund id. The reference is `lsq-refund-{orderId}-{total}`, where the total is `AlreadyRefundedMinor` plus the amount: what the order has refunded once this refund is done. The host repeats `AlreadyRefundedMinor` on every retry, so a retry gets the same reference. The host's refund id is logged, and is not sent, because the API takes none.
-- A refund made in the Lemon Squeezy dashboard raises `refunded_amount` too. A host refund that the total already covers then looks like a repeat and is not sent, which is safer than paying twice; the administrator reconciles it by hand.
-- A refund request that times out or loses its connection is raised, never reported as done, although Lemon Squeezy may have made the refund. The host's retry finds it through `refunded_amount`.
+- A refund made in the Lemon Squeezy dashboard raises `refunded_amount` too. A host refund that the total already covers then looks like a repeat and is not sent, which is safer than paying twice; the administrator reconciles it by hand. When the total covers a refund but the order's record holds no journal of that refund id, a warning is logged, and the reference that is answered is **not proof that this plugin refunded anything**: it only says the order shows the amount.
+- The host's refund id (as a SHA-256 digest) and the amount are written to the order's record in the plugin store before the request is sent (a journal). A refund request that times out or loses its connection is raised, never reported as done, although Lemon Squeezy may have made the refund. The retry reads the order: when `refunded_amount` shows the refund it answers the reference; when the order still shows the old total, the journal says the request was started, so **nothing is sent again** and the retry is refused as `RefundOutcomeUnclear`. A refusal by Lemon Squeezy (a client error, a missing order, a key that may not refund) proves the request had no effect, so the journal is cleared and the next retry sends it. A rate limit, a server fault, an unreadable answer and an answer that does not confirm the refund prove nothing, so the journal stays. If the journal cannot be written the store's failure is raised and nothing is sent. The same refund id used for another amount is refused as `RefundChanged`.
 - The overload of `RefundAsync` without the refunded total throws `NotSupportedException`: the host calls the one with the instruction.
+
+### A refund that is stuck
+
+A refund is stuck when every retry is refused as `RefundOutcomeUnclear` (the log line says that order `<id>` does not show refund `<refund id>`, which was started earlier). The plugin cannot tell by itself whether Lemon Squeezy made the refund, because the order may take a while to show it. An administrator decides:
+
+1. Open the order in the Lemon Squeezy dashboard and look at its refunds.
+2. If the refund is there, it was made, and the order shows it in `refunded_amount` soon, which ends the stuck state by itself on the next retry. If the dashboard shows it and the retries are still refused, record it in the host instead: refund the invoice as a Manual refund, with Lemon Squeezy as the gateway and the dashboard's refund as the transaction id. The plugin is not asked for that refund again.
+3. If the refund is not there, make it in the Lemon Squeezy dashboard and record it in the host as a Manual refund in the same way. The plugin has no setting that releases a journal: it never releases one by itself, because a refund that was made but not shown and one that was never sent look the same.
 
 ## Calls to Lemon Squeezy
 
 - **Timeout.** One call may take 30 seconds, measured on an injected `TimeProvider` (the public constructor of the gateway uses the system clock, an internal constructor takes the clock, and the tests drive a fake one without waiting). After that it is raised as a timeout, which is never read as a state.
 - **Size.** An answer is read only up to 1 MiB (1,048,576 bytes), for a success and for a failure alike. The headers are read first. An answer that announces more is refused without reading its body, and one that does not announce its length is read in steps and abandoned as soon as it passes the limit. Either way the call is raised as too large.
 - **Redirects.** The HTTP client of the host follows redirects on its own and this plugin cannot switch that off, so a redirect cannot be stopped before the request is repeated at the new address. What the plugin guarantees is that the final answer must come from `api.lemonsqueezy.com` over `https`; an answer from any other host, or one that does not say where it came from, is never read and is raised as redirected away.
-- **What a failure shows.** A failure carries the operation, its kind (`Refused`, `NotFound`, `RateLimited`, `ServerError`, `Timeout`, `Transport`, `Unreadable`, `TooLarge`, `RedirectedAway`, each with a fixed number), the HTTP status, and the error title and source pointer only when they are exactly on an allow list. It carries no inner exception, no response body and no key. A timeout and a connection failure are logged with the exception type only.
+- **What a failure shows.** A failure carries the operation, its kind (`Refused`, `NotFound`, `Unauthorized` for 401 and 403, `RateLimited`, `ServerError`, `Timeout`, `Transport`, `Unreadable`, `TooLarge`, `RedirectedAway`, each with a fixed number), the HTTP status, and the error title and source pointer only when they are exactly on an allow list. It carries no inner exception, no response body and no key. A timeout and a connection failure are logged with the exception type only.
 - **Secrets.** The API key is sent only in the `Authorization` header. The webhook signing secret is only used to compute a signature. Neither is ever logged, and a refusal names a setting, never its value.
 - **Cost.** A read of an open checkout is one call, a read of a recorded order is two, and a refund is three. Lemon Squeezy's rate limit is not stated in the reference pages this plugin was written from (see the assumptions), so a 429 is raised as `RateLimited` and the host asks again.
 
@@ -117,10 +128,10 @@ Configured on the Integrations page after installing the plugin.
 | `live_api_key` | secret | for live mode | An API key created while test mode is off. |
 | `live_store_id` | text | for live mode | The id of the store. |
 | `live_variant_id` | text | for live mode | The id of the variant. |
-| `webhook_secret` | secret | for the webhook | The signing secret of the Lemon Squeezy webhook that sends `order_created` and `order_refunded` to the callback address of this plugin. Without it every delivery is refused and no order can be recorded. |
+| `webhook_secret` | secret | yes | The signing secret of the Lemon Squeezy webhook that sends `order_created` and `order_refunded` to the callback address of this plugin. Without it every delivery is refused and no order can be recorded, so a payment is not started either: creating one is refused as `SettingMissing` naming this setting. |
 | `currency` | select, default `USD` | yes | The currency of the store: `AUD`, `CAD`, `CHF`, `DKK`, `EUR`, `GBP`, `NOK`, `NZD`, `PLN`, `SEK`, `SGD` or `USD`. The host offers Lemon Squeezy only for invoices in this currency. |
 
-The keys, stores and variants of the mode that is not in use may stay empty. When the other mode's key is saved, the plugin uses it for one extra look to tell a payment made in the other mode from one that does not exist. The same key saved for both modes is refused before any call. Settings are trimmed before they are used.
+The keys, stores and variants of the mode that is not in use may stay empty. The same key saved for both modes is refused before any call. Settings are trimmed before they are used.
 
 The mode labels and every setting text are available in English, Russian and Armenian.
 
@@ -143,7 +154,13 @@ These follow the Lemon Squeezy API reference and webhook pages and have not been
 - A checkout page is `https://<store>.lemonsqueezy.com/checkout/custom/{id}`, as the reference sample shows. A store with a custom domain would be refused, which fails closed.
 - `product_options.name` of up to 100 characters, a `redirect_url` that is an `https` address, and `enabled_variants` with one variant are accepted.
 - The rate limit of the API is not stated on the pages read. The plugin does not pace its calls and raises a 429.
-- The plugin store accepts 1000 keys per plugin and refuses a write beyond that, as the host documents; the exception it raises is not known, so any failure of a write is answered 503.
+- The plugin store accepts 1000 keys per plugin and refuses a write beyond that, as the host documents.
+- The ids of orders grow with time, which the conditional write of `order_created` relies on.
+- `checkout_options.discount` set to `false` hides the discount code field, as the create checkout reference says; a discount code that is applied some other way still changes the total, and such a payment stays pending because its total is not the price of the checkout, so it cannot be reconciled automatically.
+
+## Open items
+
+- The type of the exception the plugin store raises when its quota is used up is not known, because the SDK does not name it. Every failure of a store call is wrapped in one typed exception that carries only the name of the original type, and the webhook logs that name when it answers 503. Once a real quota failure has been seen, the logged name tells which exception it is, and the wrapping can be narrowed to it.
 - The 12 currencies listed are ones a store can have, all with two decimals.
 
 ## Marketplace listing

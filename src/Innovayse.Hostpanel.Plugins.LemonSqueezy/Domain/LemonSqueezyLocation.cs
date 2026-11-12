@@ -11,11 +11,12 @@ namespace Innovayse.Hostpanel.Plugins.LemonSqueezy.Domain;
 /// <param name="OrderNumber">
 /// The host's order number the checkout carries, set exactly when <paramref name="Checkout"/> is.
 /// </param>
-/// <param name="OrderId">
-/// The id of the order the webhook recorded for the checkout, or <see langword="null"/> when none is recorded yet.
+/// <param name="Order">
+/// What the plugin recorded for the checkout (the order the webhook named, and a refund in flight), or
+/// <see langword="null"/> when no order is recorded yet.
 /// </param>
 internal sealed record LemonSqueezyLocation(
     LemonSqueezyLocationKind Kind,
     LemonSqueezyCheckout? Checkout,
     string? OrderNumber,
-    string? OrderId);
+    LemonSqueezyOrderRecord? Order);

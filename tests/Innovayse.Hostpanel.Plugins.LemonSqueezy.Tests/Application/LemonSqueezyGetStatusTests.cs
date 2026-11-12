@@ -181,8 +181,8 @@ public sealed class LemonSqueezyGetStatusTests
 
     /// <summary>
     /// Every order status other than paid is read from the exact word: pending and unknown words stay pending, a
-    /// failed, fraudulent or refunded order is declined and its record is removed, and a part refunded order is pending
-    /// with a warning and keeps its record.
+    /// failed or fraudulent order is declined and its record is removed, a refunded order is declined and keeps its
+    /// record for the retry of the last refund, and a part refunded order is pending with a warning and keeps it.
     /// </summary>
     /// <param name="word">The raw JSON fragment of the status.</param>
     /// <param name="state">The state it is reported as.</param>
@@ -194,7 +194,7 @@ public sealed class LemonSqueezyGetStatusTests
     [InlineData("\"pending\"", GatewayPaymentState.Pending, "Pending", false, false)]
     [InlineData("\"failed\"", GatewayPaymentState.Declined, "Failed", true, true)]
     [InlineData("\"fraudulent\"", GatewayPaymentState.Declined, "Fraudulent", true, true)]
-    [InlineData("\"refunded\"", GatewayPaymentState.Declined, "Refunded", true, true)]
+    [InlineData("\"refunded\"", GatewayPaymentState.Declined, "Refunded", false, true)]
     [InlineData("\"partial_refund\"", GatewayPaymentState.Pending, "PartialRefund", false, true)]
     [InlineData("\"Paid\"", GatewayPaymentState.Pending, "Unknown", false, false)]
     [InlineData("\"settled\"", GatewayPaymentState.Pending, "Unknown", false, false)]
@@ -394,12 +394,12 @@ public sealed class LemonSqueezyGetStatusTests
     }
 
     /// <summary>
-    /// A checkout missing under the key of the mode that exists under the other mode's key is a mode mismatch the
-    /// administrator must see, not a payment that never completed.
+    /// A checkout unknown under the key of the mode is declined, as the SDK reads a session the gateway does not know.
+    /// The other mode's key is never tried, even when it is saved, so a test key never touches live and the reverse.
     /// </summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]
-    public async Task GetStatusAsync_ACheckoutOfTheOtherMode_IsRaisedAsAMismatch()
+    public async Task GetStatusAsync_ACheckoutUnknownToTheMode_IsDeclinedWithoutTryingTheOtherKey()
     {
         using var harness = new GatewayHarness(GatewayHarness.LiveSettings);
         harness.Handler.Reply(
@@ -408,52 +408,14 @@ public sealed class LemonSqueezyGetStatusTests
             HttpStatusCode.NotFound,
             LemonSqueezySamples.Error("Not Found"),
             GatewayHarness.TestApiKey);
-        harness.Handler.Reply(
-            HttpMethod.Get,
-            GatewayHarness.CheckoutPath,
-            HttpStatusCode.OK,
-            LemonSqueezySamples.Checkout(storeId: "177", testMode: "false"),
-            GatewayHarness.LiveApiKey);
 
-        var refusal = await Assert.ThrowsAsync<LemonSqueezyRejectedException>(() => StatusAsync(harness));
+        var status = await StatusAsync(harness);
 
-        Assert.Equal("OtherModeHasPayment", refusal.Rejection.ToString());
-        Assert.DoesNotContain(GatewayHarness.LiveApiKey, refusal.Message, StringComparison.Ordinal);
-    }
-
-    /// <summary>
-    /// A checkout unknown under both keys is declined, and a refusal of the look under the other key is raised.
-    /// </summary>
-    /// <returns>A task that completes when the assertions have run.</returns>
-    [Fact]
-    public async Task GetStatusAsync_ACheckoutUnknownToBothModes_IsDeclinedAndOtherFailuresAreRaised()
-    {
-        using var harness = new GatewayHarness(GatewayHarness.LiveSettings);
-        harness.Handler.Reply(
-            HttpMethod.Get,
-            GatewayHarness.CheckoutPath,
-            HttpStatusCode.NotFound,
-            LemonSqueezySamples.Error("Not Found"),
-            GatewayHarness.TestApiKey);
-        harness.Handler.Reply(
-            HttpMethod.Get,
-            GatewayHarness.CheckoutPath,
-            HttpStatusCode.NotFound,
-            LemonSqueezySamples.Error("Not Found"),
-            GatewayHarness.LiveApiKey);
-        harness.Handler.Reply(
-            HttpMethod.Get,
-            GatewayHarness.CheckoutPath,
-            HttpStatusCode.Unauthorized,
-            LemonSqueezySamples.Error("Unauthorized"),
-            GatewayHarness.LiveApiKey);
-
-        var declined = await StatusAsync(harness);
-        var failure = await Assert.ThrowsAsync<LemonSqueezyApiException>(() => StatusAsync(harness));
-
-        Assert.Equal(GatewayPaymentState.Declined, declined.State);
-        Assert.Equal("Refused", failure.Kind.ToString());
-        Assert.Equal(HttpStatusCode.Unauthorized, failure.HttpStatus);
+        Assert.Equal(GatewayPaymentState.Declined, status.State);
+        Assert.Equal("NotFound", status.RawStatus);
+        Assert.Single(harness.Handler.Requests);
+        Assert.DoesNotContain(
+            harness.Handler.Requests, r => r.Headers["Authorization"].Contains(GatewayHarness.LiveApiKey));
     }
 
     /// <summary>
@@ -467,8 +429,8 @@ public sealed class LemonSqueezyGetStatusTests
     [InlineData(HttpStatusCode.TooManyRequests, "RateLimited")]
     [InlineData(HttpStatusCode.InternalServerError, "ServerError")]
     [InlineData(HttpStatusCode.BadGateway, "ServerError")]
-    [InlineData(HttpStatusCode.Forbidden, "Refused")]
-    [InlineData(HttpStatusCode.Unauthorized, "Refused")]
+    [InlineData(HttpStatusCode.Forbidden, "Unauthorized")]
+    [InlineData(HttpStatusCode.Unauthorized, "Unauthorized")]
     public async Task GetStatusAsync_AFailureOfACall_IsRaisedNotReadAsAState(HttpStatusCode status, string kind)
     {
         using var onTheCheckout = new GatewayHarness();
