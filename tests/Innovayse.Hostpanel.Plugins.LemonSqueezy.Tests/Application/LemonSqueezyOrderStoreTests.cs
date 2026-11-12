@@ -96,7 +96,7 @@ public sealed class LemonSqueezyOrderStoreTests
         var orders = new LemonSqueezyOrderStore(store);
         await orders.RecordAsync(Number, "1234", false, CancellationToken.None);
         var recorded = await orders.FindAsync(Number, CancellationToken.None);
-        await orders.StartRefundAsync(Number, recorded!, "refund-0001", 500, CancellationToken.None);
+        await orders.StartRefundAsync(Number, recorded!, "refund-0001", 500, 500, CancellationToken.None);
         var held = store.Values[Key];
         var writes = store.Writes;
 
@@ -123,7 +123,7 @@ public sealed class LemonSqueezyOrderStoreTests
         await orders.RecordAsync(Number, "1234", false, CancellationToken.None);
         var recorded = await orders.FindAsync(Number, CancellationToken.None);
 
-        await orders.StartRefundAsync(Number, recorded!, "refund-0001", 500, CancellationToken.None);
+        await orders.StartRefundAsync(Number, recorded!, "refund-0001", 500, 500, CancellationToken.None);
         var started = await orders.FindAsync(Number, CancellationToken.None);
         await orders.ClearRefundAsync(Number, started!, CancellationToken.None);
         var cleared = await orders.FindAsync(Number, CancellationToken.None);

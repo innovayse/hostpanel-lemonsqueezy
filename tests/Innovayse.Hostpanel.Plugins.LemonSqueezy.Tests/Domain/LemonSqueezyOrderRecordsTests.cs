@@ -21,7 +21,7 @@ public sealed class LemonSqueezyOrderRecordsTests
     [Fact]
     public void Write_AnOrderWithAJournal_ReadsBackWithTheSameJournal()
     {
-        var refund = new LemonSqueezyRefundStart(LemonSqueezyOrderRecords.RefundKey("refund-0001"), 500);
+        var refund = new LemonSqueezyRefundStart(LemonSqueezyOrderRecords.RefundKey("refund-0001"), 500, 500);
 
         var record = LemonSqueezyOrderRecords.Read(
             LemonSqueezyOrderRecords.Write(new LemonSqueezyOrderRecord("1234", refund)));
@@ -53,8 +53,10 @@ public sealed class LemonSqueezyOrderRecordsTests
     [InlineData("1234;abc;500")]
     [InlineData("1234;0000000000000000000000000000000000000000000000000000000000000000")]
     [InlineData("1234;0000000000000000000000000000000000000000000000000000000000000000;-5")]
-    [InlineData("1234;0000000000000000000000000000000000000000000000000000000000000000;5;6")]
-    [InlineData("1234;000000000000000000000000000000000000000000000000000000000000000G;5")]
+    [InlineData("1234;0000000000000000000000000000000000000000000000000000000000000000;5")]
+    [InlineData("1234;0000000000000000000000000000000000000000000000000000000000000000;5;-6")]
+    [InlineData("1234;0000000000000000000000000000000000000000000000000000000000000000;5;6;7")]
+    [InlineData("1234;000000000000000000000000000000000000000000000000000000000000000G;5;6")]
     public void Read_TextThatIsNotARecord_ReadsAsNothing(string? stored)
     {
         Assert.Null(LemonSqueezyOrderRecords.Read(stored));

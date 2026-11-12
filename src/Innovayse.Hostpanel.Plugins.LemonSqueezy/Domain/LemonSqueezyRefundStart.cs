@@ -8,4 +8,8 @@ namespace Innovayse.Hostpanel.Plugins.LemonSqueezy.Domain;
 /// The digest of the host's refund id, see <see cref="LemonSqueezyOrderRecords.RefundKey"/>.
 /// </param>
 /// <param name="AmountMinor">The amount of the refund in cents.</param>
-internal sealed record LemonSqueezyRefundStart(string RefundKey, long AmountMinor);
+/// <param name="ExpectedTotalMinor">
+/// The total refunded on the order once this refund is done, in cents: the order shows the refund when its refunded
+/// total reaches it.
+/// </param>
+internal sealed record LemonSqueezyRefundStart(string RefundKey, long AmountMinor, long ExpectedTotalMinor);

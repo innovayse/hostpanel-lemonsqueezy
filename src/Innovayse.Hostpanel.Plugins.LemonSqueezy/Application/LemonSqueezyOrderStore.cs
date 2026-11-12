@@ -95,20 +95,24 @@ internal sealed class LemonSqueezyOrderStore
     /// <param name="record">The record as it was read.</param>
     /// <param name="refundId">The host's refund id.</param>
     /// <param name="amountMinor">The amount of the refund in cents.</param>
+    /// <param name="expectedTotalMinor">The total refunded on the order once this refund is done, in cents.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>A task that completes when the journal is written.</returns>
     /// <exception cref="LemonSqueezyStoreException">The store failed.</exception>
     public Task StartRefundAsync(
-        string orderNumber, LemonSqueezyOrderRecord record, string refundId, long amountMinor, CancellationToken ct)
+        string orderNumber,
+        LemonSqueezyOrderRecord record,
+        string refundId,
+        long amountMinor,
+        long expectedTotalMinor,
+        CancellationToken ct)
     {
-        var refund = new LemonSqueezyRefundStart(LemonSqueezyOrderRecords.RefundKey(refundId), amountMinor);
+        var refund = new LemonSqueezyRefundStart(
+            LemonSqueezyOrderRecords.RefundKey(refundId), amountMinor, expectedTotalMinor);
         return WriteAsync(orderNumber, record with { Refund = refund }, ct);
     }
 
-    /// <summary>
-    /// Clears the journal of a refund that is settled: Lemon Squeezy refused it, so a retry may send it, or the order
-    /// confirmed it, so the next refund may start.
-    /// </summary>
+    /// <summary>Clears the journal of a refund that Lemon Squeezy refused, so a retry may send it.</summary>
     /// <param name="orderNumber">
     /// The host's order number, already checked by <see cref="LemonSqueezyOrderLink"/>.
     /// </param>

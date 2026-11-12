@@ -295,7 +295,7 @@ public sealed class LemonSqueezyRefundTests
     public async Task RefundAsync_OneRefundIdForTwoAmounts_IsRefused()
     {
         using var harness = await PreparedAsync();
-        var journal = new LemonSqueezyRefundStart(LemonSqueezyOrderRecords.RefundKey("refund-0001"), 400);
+        var journal = new LemonSqueezyRefundStart(LemonSqueezyOrderRecords.RefundKey("refund-0001"), 400, 400);
         await harness.Store.SetAsync(
             OrderKey,
             LemonSqueezyOrderRecords.Write(new LemonSqueezyOrderRecord(LemonSqueezySamples.OrderId, journal)),
@@ -317,7 +317,7 @@ public sealed class LemonSqueezyRefundTests
     public async Task RefundAsync_AJournalOfAnotherRefund_RefusesTheNewRefundAsUnclear()
     {
         using var harness = await PreparedAsync();
-        var journal = new LemonSqueezyRefundStart(LemonSqueezyOrderRecords.RefundKey("refund-0001"), 400);
+        var journal = new LemonSqueezyRefundStart(LemonSqueezyOrderRecords.RefundKey("refund-0001"), 400, 400);
         var held = LemonSqueezyOrderRecords.Write(new LemonSqueezyOrderRecord(LemonSqueezySamples.OrderId, journal));
         await harness.Store.SetAsync(OrderKey, held, CancellationToken.None);
 
@@ -330,17 +330,27 @@ public sealed class LemonSqueezyRefundTests
     }
 
     /// <summary>
-    /// A refund the order confirms clears its journal, so the next refund of the order is not blocked by it.
+    /// A journal of another refund that the order already shows is history: the next refund is sent, and the journal
+    /// is replaced by its own.
     /// </summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]
-    public async Task RefundAsync_AConfirmedRefund_ClearsItsJournal()
+    public async Task RefundAsync_AJournalOfAnotherRefundTheOrderShows_DoesNotBlockTheNextRefund()
     {
-        using var harness = await PreparedAsync();
+        using var harness = await PreparedAsync(
+            order: LemonSqueezySamples.Order(status: "\"partial_refund\"", refunded: "500"),
+            refund: LemonSqueezySamples.Order(status: "\"partial_refund\"", refunded: "800"));
+        var journal = new LemonSqueezyRefundStart(LemonSqueezyOrderRecords.RefundKey("refund-0001"), 500, 500);
+        await harness.Store.SetAsync(
+            OrderKey,
+            LemonSqueezyOrderRecords.Write(new LemonSqueezyOrderRecord(LemonSqueezySamples.OrderId, journal)),
+            CancellationToken.None);
 
-        await harness.Gateway.RefundAsync(Instruction(), CancellationToken.None);
+        var reference = await harness.Gateway.RefundAsync(
+            Instruction(amountMinor: 300, alreadyRefundedMinor: 500, refundId: "refund-0002"), CancellationToken.None);
 
-        Assert.Equal(LemonSqueezySamples.OrderId, harness.Store.Values[OrderKey]);
+        Assert.Equal("lsq-refund-1234-800", reference);
+        Assert.Equal(1, harness.Handler.Count(HttpMethod.Post, GatewayHarness.RefundPath));
     }
 
     /// <summary>A refund that times out is raised by the injected clock, never reported as done.</summary>

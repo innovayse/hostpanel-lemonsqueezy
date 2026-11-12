@@ -6,8 +6,8 @@ namespace Innovayse.Hostpanel.Plugins.LemonSqueezy.Domain;
 
 /// <summary>
 /// Writes and reads the text the plugin stores for a payment attempt: the order id alone, or the order id, the digest
-/// of the refund id and the amount of a refund that was started, separated by semicolons. The store itself belongs to
-/// the host.
+/// of the refund id, the amount and the expected total of a refund that was started, separated by semicolons. The
+/// store itself belongs to the host.
 /// </summary>
 internal static class LemonSqueezyOrderRecords
 {
@@ -15,7 +15,7 @@ internal static class LemonSqueezyOrderRecords
     private const char Separator = ';';
 
     /// <summary>The number of parts of a record that carries a refund.</summary>
-    private const int RefundParts = 3;
+    private const int RefundParts = 4;
 
     /// <summary>The number of hexadecimal digits of a SHA-256 digest.</summary>
     private const int DigestLength = 64;
@@ -30,7 +30,8 @@ internal static class LemonSqueezyOrderRecords
                 Separator,
                 record.OrderId,
                 refund.RefundKey,
-                refund.AmountMinor.ToString(CultureInfo.InvariantCulture))
+                refund.AmountMinor.ToString(CultureInfo.InvariantCulture),
+                refund.ExpectedTotalMinor.ToString(CultureInfo.InvariantCulture))
             : record.OrderId;
     }
 
@@ -56,7 +57,8 @@ internal static class LemonSqueezyOrderRecords
             && parts[1].Length == DigestLength
             && parts[1].All(c => char.IsAsciiHexDigitLower(c) || char.IsAsciiDigit(c))
             && long.TryParse(parts[2], NumberStyles.None, CultureInfo.InvariantCulture, out var amount)
-            ? new LemonSqueezyOrderRecord(parts[0], new LemonSqueezyRefundStart(parts[1], amount))
+            && long.TryParse(parts[3], NumberStyles.None, CultureInfo.InvariantCulture, out var expectedTotal)
+            ? new LemonSqueezyOrderRecord(parts[0], new LemonSqueezyRefundStart(parts[1], amount, expectedTotal))
             : null;
     }
 
