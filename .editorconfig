@@ -92,7 +92,7 @@ dotnet_naming_style.async_suffix.capitalization = pascal_case
 dotnet_naming_style.async_suffix.required_suffix = Async
 
 # Test projects: tests are named Method_Scenario_Expectation (see rules/testing.md).
-[**/tests/**.cs]
+[tests/**.cs]
 dotnet_diagnostic.CA1707.severity = none   # underscores in identifiers are the test naming convention
 
 [*.{json,yml,yaml,md,svg}]

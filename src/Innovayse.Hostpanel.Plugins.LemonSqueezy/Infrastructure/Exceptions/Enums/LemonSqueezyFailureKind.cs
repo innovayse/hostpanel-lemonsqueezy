@@ -7,8 +7,8 @@ namespace Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure.Exceptions.Enu
 internal enum LemonSqueezyFailureKind
 {
     /// <summary>
-    /// Lemon Squeezy refused the call: a client error other than a missing resource, a rate limit or a key that may
-    /// not do it.
+    /// Lemon Squeezy refused the call: a client error (HTTP 400 to 499) other than a missing resource, a rate limit, a
+    /// request timeout or a key that may not do it.
     /// </summary>
     Refused = 1,
 
@@ -40,4 +40,10 @@ internal enum LemonSqueezyFailureKind
 
     /// <summary>The key was not accepted or may not do this (HTTP 401 or 403); the settings need attention.</summary>
     Unauthorized = 10,
+
+    /// <summary>
+    /// Lemon Squeezy answered with a status that says nothing about the request: informational (1xx), a redirect that
+    /// was not followed (3xx) or a request timeout (HTTP 408). It proves nothing was done no more than a timeout does.
+    /// </summary>
+    UnexpectedStatus = 11,
 }

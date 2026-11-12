@@ -308,6 +308,41 @@ public sealed class LemonSqueezyRefundTests
         Assert.Equal(0, harness.Handler.Count(HttpMethod.Post, GatewayHarness.RefundPath));
     }
 
+    /// <summary>
+    /// A new refund is refused as unclear while the record holds the journal of another refund id, and nothing is
+    /// sent: that refund may have been made and not yet shown.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task RefundAsync_AJournalOfAnotherRefund_RefusesTheNewRefundAsUnclear()
+    {
+        using var harness = await PreparedAsync();
+        var journal = new LemonSqueezyRefundStart(LemonSqueezyOrderRecords.RefundKey("refund-0001"), 400);
+        var held = LemonSqueezyOrderRecords.Write(new LemonSqueezyOrderRecord(LemonSqueezySamples.OrderId, journal));
+        await harness.Store.SetAsync(OrderKey, held, CancellationToken.None);
+
+        var refusal = await Assert.ThrowsAsync<LemonSqueezyRejectedException>(
+            () => harness.Gateway.RefundAsync(Instruction(refundId: "refund-0002"), CancellationToken.None));
+
+        Assert.Equal("RefundOutcomeUnclear", refusal.Rejection.ToString());
+        Assert.Equal(0, harness.Handler.Count(HttpMethod.Post, GatewayHarness.RefundPath));
+        Assert.Equal(held, harness.Store.Values[OrderKey]);
+    }
+
+    /// <summary>
+    /// A refund the order confirms clears its journal, so the next refund of the order is not blocked by it.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task RefundAsync_AConfirmedRefund_ClearsItsJournal()
+    {
+        using var harness = await PreparedAsync();
+
+        await harness.Gateway.RefundAsync(Instruction(), CancellationToken.None);
+
+        Assert.Equal(LemonSqueezySamples.OrderId, harness.Store.Values[OrderKey]);
+    }
+
     /// <summary>A refund that times out is raised by the injected clock, never reported as done.</summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]

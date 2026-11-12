@@ -85,6 +85,32 @@ public sealed class LemonSqueezyOrderStoreTests
     }
 
     /// <summary>
+    /// A second order on the same checkout, even a later one the caller wants to replace with, never replaces a record
+    /// that holds the journal of a refund: the journal and the order it belongs to stay.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task RecordAsync_ALaterOrderDuringAnUnclearRefund_KeepsTheJournalAndTheOrder()
+    {
+        var store = new FakePluginStore();
+        var orders = new LemonSqueezyOrderStore(store);
+        await orders.RecordAsync(Number, "1234", false, CancellationToken.None);
+        var recorded = await orders.FindAsync(Number, CancellationToken.None);
+        await orders.StartRefundAsync(Number, recorded!, "refund-0001", 500, CancellationToken.None);
+        var held = store.Values[Key];
+        var writes = store.Writes;
+
+        var outcome = await orders.RecordAsync(Number, "5678", true, CancellationToken.None);
+
+        var kept = await orders.FindAsync(Number, CancellationToken.None);
+        Assert.Equal(LemonSqueezyRecordOutcome.KeptOther, outcome);
+        Assert.Equal(held, store.Values[Key]);
+        Assert.Equal(writes, store.Writes);
+        Assert.Equal("1234", kept?.OrderId);
+        Assert.Equal(LemonSqueezyOrderRecords.RefundKey("refund-0001"), kept?.Refund?.RefundKey);
+    }
+
+    /// <summary>
     /// The journal of a refund is written into the record of the order, found again, and cleared without touching the
     /// order id.
     /// </summary>

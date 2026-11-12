@@ -192,6 +192,9 @@ public sealed class LemonSqueezyApiClientTests
     [InlineData(HttpStatusCode.Unauthorized, "Unauthorized")]
     [InlineData(HttpStatusCode.Forbidden, "Unauthorized")]
     [InlineData(HttpStatusCode.UnprocessableEntity, "Refused")]
+    [InlineData(HttpStatusCode.ImATeapot, "Refused")]
+    [InlineData(HttpStatusCode.RequestTimeout, "UnexpectedStatus")]
+    [InlineData(HttpStatusCode.Found, "UnexpectedStatus")]
     [InlineData(HttpStatusCode.NotFound, "NotFound")]
     [InlineData(HttpStatusCode.TooManyRequests, "RateLimited")]
     [InlineData(HttpStatusCode.InternalServerError, "ServerError")]
@@ -215,7 +218,8 @@ public sealed class LemonSqueezyApiClientTests
 
     /// <summary>
     /// Only a failure that proves the request changed nothing says so: a refusal, a missing resource or a key that may
-    /// not do it. A rate limit, a server fault and an unreadable answer prove nothing.
+    /// not do it. A rate limit, a server fault, a request timeout, a status that is not followed and an unreadable
+    /// answer prove nothing.
     /// </summary>
     /// <param name="status">The HTTP status.</param>
     /// <param name="provesNoEffect">Whether the failure proves the request had no effect.</param>
@@ -226,6 +230,8 @@ public sealed class LemonSqueezyApiClientTests
     [InlineData(HttpStatusCode.NotFound, true)]
     [InlineData(HttpStatusCode.TooManyRequests, false)]
     [InlineData(HttpStatusCode.InternalServerError, false)]
+    [InlineData(HttpStatusCode.RequestTimeout, false)]
+    [InlineData(HttpStatusCode.Found, false)]
     public async Task Failure_EachKind_SaysWhetherItProvesTheRequestHadNoEffect(
         HttpStatusCode status, bool provesNoEffect)
     {

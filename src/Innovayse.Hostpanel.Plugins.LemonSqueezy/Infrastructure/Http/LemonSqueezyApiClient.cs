@@ -302,7 +302,9 @@ internal sealed class LemonSqueezyApiClient : ILemonSqueezyApi
             HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => LemonSqueezyFailureKind.Unauthorized,
             HttpStatusCode.TooManyRequests => LemonSqueezyFailureKind.RateLimited,
             >= HttpStatusCode.InternalServerError => LemonSqueezyFailureKind.ServerError,
-            _ => LemonSqueezyFailureKind.Refused,
+            HttpStatusCode.RequestTimeout => LemonSqueezyFailureKind.UnexpectedStatus,
+            >= HttpStatusCode.BadRequest and < HttpStatusCode.InternalServerError => LemonSqueezyFailureKind.Refused,
+            _ => LemonSqueezyFailureKind.UnexpectedStatus,
         };
 
         _logger.LogWarning(

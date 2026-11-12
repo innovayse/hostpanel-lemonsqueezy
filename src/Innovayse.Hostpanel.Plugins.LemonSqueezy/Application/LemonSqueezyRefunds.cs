@@ -67,6 +67,11 @@ internal sealed class LemonSqueezyRefunds
     /// started earlier and its outcome is unclear.
     /// </exception>
     /// <exception cref="LemonSqueezyStoreException">The journal could not be written or cleared.</exception>
+    /// <remarks>
+    /// The record holds at most one journal. While it holds one of another refund id, a new refund is refused as
+    /// unclear, because that refund may have been made and not yet shown; the journal is cleared when its refund is
+    /// refused by Lemon Squeezy or confirmed by the order.
+    /// </remarks>
     /// <exception cref="Exception">
     /// A failure of a call to Lemon Squeezy. A refund request that timed out may still have been made, so it is raised,
     /// and the host's retry finds it through the refunded total, or is refused as unclear while the order does not
@@ -124,6 +129,18 @@ internal sealed class LemonSqueezyRefunds
             throw new LemonSqueezyRejectedException(LemonSqueezyRejection.RefundOutcomeUnclear);
         }
 
+        if (recorded.Refund is not null)
+        {
+            // The journal is of another refund id, and a journal is cleared once its refund is settled, so that refund
+            // may still be on its way. A second refund now could pay twice; an administrator settles the first.
+            _logger.LogWarning(
+                "Lemon Squeezy order {OrderId} holds the journal of another refund that may have been made, so refund "
+                + "{RefundId} is not sent",
+                orderId,
+                instruction.RefundId);
+            throw new LemonSqueezyRejectedException(LemonSqueezyRejection.RefundOutcomeUnclear);
+        }
+
         if (expected > total || instruction.AmountMinor > total - refunded)
         {
             throw new LemonSqueezyRejectedException(LemonSqueezyRejection.RefundExceedsOrder);
@@ -140,6 +157,8 @@ internal sealed class LemonSqueezyRefunds
             throw new LemonSqueezyRejectedException(LemonSqueezyRejection.RefundNotConfirmed);
         }
 
+        // The refund is settled, so its journal goes; left in place it would block every later refund of the order.
+        await _orders.ClearRefundAsync(orderNumber, recorded, ct);
         _logger.LogInformation(
             "Lemon Squeezy order {OrderId} refunded {Amount} for refund {RefundId}",
             orderId,

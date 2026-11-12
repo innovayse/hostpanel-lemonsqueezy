@@ -63,8 +63,9 @@ internal sealed class LemonSqueezyOrderStore
     /// <param name="replace">
     /// Whether an entry that names another order may be replaced. A later order for the same checkout replaces the
     /// earlier one, because the earlier order may be one that failed; an order is never replaced by an earlier one
-    /// (order ids grow with time), so a delivery that is repeated late changes nothing. A refund notice never replaces
-    /// anything.
+    /// (order ids grow with time), so a delivery that is repeated late changes nothing. An entry that holds the journal
+    /// of a refund is never replaced, whatever the order: the journal is the only trace of a refund that may have been
+    /// made. A refund notice never replaces anything.
     /// </param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>How the attempt ended.</returns>
@@ -78,7 +79,7 @@ internal sealed class LemonSqueezyOrderStore
             return LemonSqueezyRecordOutcome.AlreadyRecorded;
         }
 
-        if (existing is not null && !(replace && IsLater(orderId, existing.OrderId)))
+        if (existing is not null && (existing.Refund is not null || !(replace && IsLater(orderId, existing.OrderId))))
         {
             return LemonSqueezyRecordOutcome.KeptOther;
         }
@@ -104,7 +105,10 @@ internal sealed class LemonSqueezyOrderStore
         return WriteAsync(orderNumber, record with { Refund = refund }, ct);
     }
 
-    /// <summary>Clears the journal of a refund that Lemon Squeezy refused, so a retry may send it.</summary>
+    /// <summary>
+    /// Clears the journal of a refund that is settled: Lemon Squeezy refused it, so a retry may send it, or the order
+    /// confirmed it, so the next refund may start.
+    /// </summary>
     /// <param name="orderNumber">
     /// The host's order number, already checked by <see cref="LemonSqueezyOrderLink"/>.
     /// </param>
