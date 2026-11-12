@@ -1,0 +1,181 @@
+{
+  "manifestVersion": 2,
+  "id": "lemonsqueezy",
+  "name": "Lemon Squeezy",
+  "version": "1.0.0",
+  "author": "Innovayse",
+  "description": "Payments through Lemon Squeezy hosted checkouts: a checkout for the invoice amount, orders confirmed from the API, and refunds.",
+  "type": "Payment",
+  "category": "Payment Gateways",
+  "color": "#FFC233",
+  "tags": ["payments", "checkout", "lemonsqueezy", "cards", "refunds", "webhooks"],
+  "icon": "assets/icon.svg",
+  "entryPoint": "Innovayse.Hostpanel.Plugins.LemonSqueezy.Application.LemonSqueezyPaymentGateway",
+  "sdkVersion": "1.0",
+  "license": "Proprietary",
+  "minHostVersion": "0.4.0",
+  "permissions": [],
+  "documentationUrl": "https://github.com/innovayse/hostpanel-lemonsqueezy#readme",
+  "supportUrl": "https://github.com/innovayse/hostpanel-lemonsqueezy/issues",
+  "showInIntegrations": true,
+  "integrationsCategory": "Payment Gateways",
+  "capabilities": ["endpoints"],
+  "api": {
+    "callbacks": [
+      { "method": "post", "path": "/webhook" }
+    ]
+  },
+  "settings": [
+    {
+      "key": "mode",
+      "label": "setting.mode",
+      "type": "select",
+      "required": true,
+      "default": "test",
+      "description": "setting.mode.help",
+      "options": [
+        { "value": "test", "label": "setting.mode.test" },
+        { "value": "live", "label": "setting.mode.live" }
+      ]
+    },
+    {
+      "key": "test_api_key",
+      "label": "setting.testApiKey",
+      "type": "secret",
+      "required": false,
+      "description": "setting.testApiKey.help"
+    },
+    {
+      "key": "test_store_id",
+      "label": "setting.testStoreId",
+      "type": "text",
+      "required": false,
+      "description": "setting.testStoreId.help"
+    },
+    {
+      "key": "test_variant_id",
+      "label": "setting.testVariantId",
+      "type": "text",
+      "required": false,
+      "description": "setting.testVariantId.help"
+    },
+    {
+      "key": "live_api_key",
+      "label": "setting.liveApiKey",
+      "type": "secret",
+      "required": false,
+      "description": "setting.liveApiKey.help"
+    },
+    {
+      "key": "live_store_id",
+      "label": "setting.liveStoreId",
+      "type": "text",
+      "required": false,
+      "description": "setting.liveStoreId.help"
+    },
+    {
+      "key": "live_variant_id",
+      "label": "setting.liveVariantId",
+      "type": "text",
+      "required": false,
+      "description": "setting.liveVariantId.help"
+    },
+    {
+      "key": "webhook_secret",
+      "label": "setting.webhookSecret",
+      "type": "secret",
+      "required": false,
+      "description": "setting.webhookSecret.help"
+    },
+    {
+      "key": "currency",
+      "label": "setting.currency",
+      "type": "select",
+      "required": true,
+      "default": "USD",
+      "description": "setting.currency.help",
+      "options": [
+        { "value": "AUD", "label": "AUD" },
+        { "value": "CAD", "label": "CAD" },
+        { "value": "CHF", "label": "CHF" },
+        { "value": "DKK", "label": "DKK" },
+        { "value": "EUR", "label": "EUR" },
+        { "value": "GBP", "label": "GBP" },
+        { "value": "NOK", "label": "NOK" },
+        { "value": "NZD", "label": "NZD" },
+        { "value": "PLN", "label": "PLN" },
+        { "value": "SEK", "label": "SEK" },
+        { "value": "SGD", "label": "SGD" },
+        { "value": "USD", "label": "USD" }
+      ]
+    }
+  ],
+  "locales": {
+    "en": {
+      "setting.mode": "Mode",
+      "setting.mode.help": "Test mode uses the test API key, store and variant and moves no money. Switch to Live only when the live settings and the webhook secret are saved.",
+      "setting.mode.test": "Test (no real money)",
+      "setting.mode.live": "Live (real money)",
+      "setting.testApiKey": "Test mode API key",
+      "setting.testApiKey.help": "An API key created in Lemon Squeezy while test mode is on. Used while the mode is Test.",
+      "setting.testStoreId": "Test mode store id",
+      "setting.testStoreId.help": "The id of your store in test mode, a whole number shown in the store settings. Used while the mode is Test.",
+      "setting.testVariantId": "Test mode variant id",
+      "setting.testVariantId.help": "The id of the product variant every checkout is created on in test mode. Each checkout charges the invoice amount instead of the variant price.",
+      "setting.liveApiKey": "Live mode API key",
+      "setting.liveApiKey.help": "An API key created in Lemon Squeezy while test mode is off. Used while the mode is Live.",
+      "setting.liveStoreId": "Live mode store id",
+      "setting.liveStoreId.help": "The id of your store, a whole number shown in the store settings. Used while the mode is Live.",
+      "setting.liveVariantId": "Live mode variant id",
+      "setting.liveVariantId.help": "The id of the product variant every checkout is created on. Each checkout charges the invoice amount instead of the variant price.",
+      "setting.webhookSecret": "Webhook signing secret",
+      "setting.webhookSecret.help": "The signing secret of the Lemon Squeezy webhook that points at this plugin's callback address and sends the order_created and order_refunded events. Without it no order can be recorded.",
+      "setting.currency": "Currency",
+      "setting.currency.help": "The currency of your Lemon Squeezy store. The host offers Lemon Squeezy only for invoices in this currency, and an order in any other currency is never counted as paid."
+    },
+    "ru": {
+      "setting.mode": "Режим",
+      "setting.mode.help": "Тестовый режим использует тестовый ключ API, магазин и вариант и не двигает деньги. Переключайтесь на Live только после сохранения боевых настроек и секрета вебхука.",
+      "setting.mode.test": "Тест (без реальных денег)",
+      "setting.mode.live": "Боевой (реальные деньги)",
+      "setting.testApiKey": "Ключ API тестового режима",
+      "setting.testApiKey.help": "Ключ API, созданный в Lemon Squeezy при включённом тестовом режиме. Используется в тестовом режиме.",
+      "setting.testStoreId": "Идентификатор магазина в тестовом режиме",
+      "setting.testStoreId.help": "Идентификатор вашего магазина в тестовом режиме, целое число из настроек магазина. Используется в тестовом режиме.",
+      "setting.testVariantId": "Идентификатор варианта в тестовом режиме",
+      "setting.testVariantId.help": "Идентификатор варианта продукта, на котором создаётся каждая оплата в тестовом режиме. Оплата берёт сумму счёта, а не цену варианта.",
+      "setting.liveApiKey": "Ключ API боевого режима",
+      "setting.liveApiKey.help": "Ключ API, созданный в Lemon Squeezy при выключенном тестовом режиме. Используется в боевом режиме.",
+      "setting.liveStoreId": "Идентификатор магазина в боевом режиме",
+      "setting.liveStoreId.help": "Идентификатор вашего магазина, целое число из настроек магазина. Используется в боевом режиме.",
+      "setting.liveVariantId": "Идентификатор варианта в боевом режиме",
+      "setting.liveVariantId.help": "Идентификатор варианта продукта, на котором создаётся каждая оплата. Оплата берёт сумму счёта, а не цену варианта.",
+      "setting.webhookSecret": "Секрет подписи вебхука",
+      "setting.webhookSecret.help": "Секрет подписи вебхука Lemon Squeezy, который указывает на адрес обратного вызова этого плагина и отправляет события order_created и order_refunded. Без него ни один заказ не будет записан.",
+      "setting.currency": "Валюта",
+      "setting.currency.help": "Валюта вашего магазина Lemon Squeezy. Хост предлагает Lemon Squeezy только для счетов в этой валюте, а заказ в другой валюте никогда не считается оплаченным."
+    },
+    "hy": {
+      "setting.mode": "Ռեժիմ",
+      "setting.mode.help": "Փորձնական ռեժիմը օգտագործում է փորձնական API բանալին, խանութը և տարբերակը և գումար չի տեղափոխում։ Live անցեք միայն իրական կարգավորումները և վեբհուքի գաղտնիքը պահելուց հետո։",
+      "setting.mode.test": "Փորձնական (առանց իրական գումարի)",
+      "setting.mode.live": "Իրական (իրական գումար)",
+      "setting.testApiKey": "Փորձնական ռեժիմի API բանալի",
+      "setting.testApiKey.help": "Lemon Squeezy-ում փորձնական ռեժիմը միացրած ժամանակ ստեղծված API բանալի։ Օգտագործվում է փորձնական ռեժիմում։",
+      "setting.testStoreId": "Խանութի նույնացուցիչը փորձնական ռեժիմում",
+      "setting.testStoreId.help": "Ձեր խանութի նույնացուցիչը փորձնական ռեժիմում, ամբողջ թիվ խանութի կարգավորումներից։ Օգտագործվում է փորձնական ռեժիմում։",
+      "setting.testVariantId": "Տարբերակի նույնացուցիչը փորձնական ռեժիմում",
+      "setting.testVariantId.help": "Ապրանքի այն տարբերակի նույնացուցիչը, որի վրա ստեղծվում է յուրաքանչյուր վճարումը փորձնական ռեժիմում։ Վճարումը գանձում է հաշվի գումարը, ոչ թե տարբերակի գինը։",
+      "setting.liveApiKey": "Իրական ռեժիմի API բանալի",
+      "setting.liveApiKey.help": "Lemon Squeezy-ում փորձնական ռեժիմը անջատած ժամանակ ստեղծված API բանալի։ Օգտագործվում է իրական ռեժիմում։",
+      "setting.liveStoreId": "Խանութի նույնացուցիչը իրական ռեժիմում",
+      "setting.liveStoreId.help": "Ձեր խանութի նույնացուցիչը, ամբողջ թիվ խանութի կարգավորումներից։ Օգտագործվում է իրական ռեժիմում։",
+      "setting.liveVariantId": "Տարբերակի նույնացուցիչը իրական ռեժիմում",
+      "setting.liveVariantId.help": "Ապրանքի այն տարբերակի նույնացուցիչը, որի վրա ստեղծվում է յուրաքանչյուր վճարումը։ Վճարումը գանձում է հաշվի գումարը, ոչ թե տարբերակի գինը։",
+      "setting.webhookSecret": "Վեբհուքի ստորագրման գաղտնիք",
+      "setting.webhookSecret.help": "Lemon Squeezy վեբհուքի ստորագրման գաղտնիքը, որը ցույց է տալիս այս plugin-ի հետադարձ կանչի հասցեն և ուղարկում է order_created և order_refunded իրադարձությունները։ Առանց դրա ոչ մի պատվեր չի գրանցվի։",
+      "setting.currency": "Արժույթ",
+      "setting.currency.help": "Ձեր Lemon Squeezy խանութի արժույթը։ Հոսթը Lemon Squeezy-ն առաջարկում է միայն այս արժույթով հաշիվների համար, և այլ արժույթով պատվերը երբեք չի համարվում վճարված։"
+    }
+  }
+}
