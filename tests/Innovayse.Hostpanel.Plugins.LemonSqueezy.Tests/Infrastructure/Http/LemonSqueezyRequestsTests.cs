@@ -1,0 +1,72 @@
+using System.Text.Json;
+using Innovayse.Hostpanel.Plugins.LemonSqueezy.Domain;
+using Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure.Http;
+
+namespace Innovayse.Hostpanel.Plugins.LemonSqueezy.Tests.Infrastructure.Http;
+
+/// <summary>The request bodies are the documented JSON:API documents, built from typed records.</summary>
+public sealed class LemonSqueezyRequestsTests
+{
+    /// <summary>Builds a checkout order with any member replaced.</summary>
+    /// <param name="orderNumber">The order number.</param>
+    /// <param name="expiresAt">The expiry.</param>
+    /// <returns>The checkout order.</returns>
+    private static LemonSqueezyCheckoutOrder Order(string orderNumber, DateTimeOffset expiresAt)
+    {
+        return new LemonSqueezyCheckoutOrder(
+            orderNumber, 2500, "https://panel.example.test/return", "Hosting", 77, 88, true, expiresAt);
+    }
+
+    /// <summary>The whole checkout body is written exactly as documented, member by member.</summary>
+    [Fact]
+    public void CreateCheckout_TheBody_IsTheDocumentedJsonApiDocument()
+    {
+        var body = LemonSqueezyRequests.CreateCheckout(
+            Order("INV-1", new DateTimeOffset(2026, 11, 13, 10, 0, 0, TimeSpan.Zero)));
+
+        Assert.Equal(
+            "{\"data\":{\"type\":\"checkouts\",\"attributes\":{\"custom_price\":2500,\"product_options\":"
+            + "{\"name\":\"Hosting\",\"redirect_url\":\"https://panel.example.test/return\",\"enabled_variants\":[88]},"
+            + "\"checkout_options\":{\"discount\":false},"
+            + "\"checkout_data\":{\"custom\":{\"hostpanel_order\":\"INV-1\"}},"
+            + "\"expires_at\":\"2026-11-13T10:00:00Z\","
+            + "\"test_mode\":true},\"relationships\":{\"store\":{\"data\":{\"type\":\"stores\",\"id\":\"77\"}},"
+            + "\"variant\":{\"data\":{\"type\":\"variants\",\"id\":\"88\"}}}}}",
+            body);
+    }
+
+    /// <summary>The expiry is written in UTC whatever offset it carries, to the second.</summary>
+    [Fact]
+    public void CreateCheckout_TheExpiry_IsWrittenInUtc()
+    {
+        var expiresAt = new DateTimeOffset(2026, 11, 13, 14, 30, 59, 900, TimeSpan.FromHours(4));
+
+        using var document = JsonDocument.Parse(LemonSqueezyRequests.CreateCheckout(Order("INV-1", expiresAt)));
+
+        var written = document.RootElement.GetProperty("data").GetProperty("attributes").GetProperty("expires_at");
+        Assert.Equal("2026-11-13T10:30:59Z", written.GetString());
+    }
+
+    /// <summary>An order number with quotes, backslashes and non-ASCII characters survives as valid JSON.</summary>
+    [Fact]
+    public void CreateCheckout_AnAwkwardOrderNumber_RoundTrips()
+    {
+        const string number = "INV \"1\" \\ é中";
+
+        using var document = JsonDocument.Parse(
+            LemonSqueezyRequests.CreateCheckout(Order(number, DateTimeOffset.UnixEpoch)));
+
+        var custom = document.RootElement.GetProperty("data").GetProperty("attributes")
+            .GetProperty("checkout_data").GetProperty("custom");
+        Assert.Equal(number, custom.GetProperty("hostpanel_order").GetString());
+    }
+
+    /// <summary>The refund body names the order and the amount, and nothing else.</summary>
+    [Fact]
+    public void RefundOrder_TheBody_IsTheDocumentedJsonApiDocument()
+    {
+        Assert.Equal(
+            "{\"data\":{\"type\":\"orders\",\"id\":\"1234\",\"attributes\":{\"amount\":250}}}",
+            LemonSqueezyRequests.RefundOrder("1234", 250));
+    }
+}
