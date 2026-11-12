@@ -1,4 +1,5 @@
 using System.Net;
+using Hostpanel.Sdk.Plugins.Http;
 using Innovayse.Hostpanel.Plugins.LemonSqueezy.Domain;
 using Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure.Exceptions;
 using Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure.Http;
@@ -14,15 +15,6 @@ public sealed class LemonSqueezyApiClientTests
 {
     /// <summary>The path of the sample order.</summary>
     private const string OrderPath = "/v1/orders/1234";
-
-    /// <summary>Builds an order document padded with spaces to an exact length in bytes.</summary>
-    /// <param name="length">The length of the text.</param>
-    /// <returns>The JSON text.</returns>
-    private static string PaddedOrder(int length)
-    {
-        var order = LemonSqueezySamples.Order();
-        return order + new string(' ', length - order.Length);
-    }
 
     /// <summary>A read carries the key in the Authorization header, asks for JSON:API and sends no body.</summary>
     /// <returns>A task that completes when the assertions have run.</returns>
@@ -379,40 +371,34 @@ public sealed class LemonSqueezyApiClientTests
     }
 
     /// <summary>
-    /// A body that does not announce its length is read in steps and abandoned when it passes the cap.
+    /// The host of 3.7.0 or later does not follow redirects, so a redirect answer reaches the client as it is: it is an
+    /// unexpected status, and the client sends no second request to the address the answer names.
     /// </summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]
-    public async Task TooLarge_AnUnannouncedBodyAboveTheCap_IsAbandoned()
+    public async Task Redirect_AnAnswerThatNamesAnotherAddress_IsAnUnexpectedStatusAndIsNotFollowed()
     {
         using var rig = new ApiClientRig();
-        var text = PaddedOrder(LemonSqueezyApiClient.MaxResponseBytes + 1);
-        rig.Handler.ReplyWith(
-            HttpMethod.Get, OrderPath, new FakeReply(HttpStatusCode.OK, text, AnnouncesLength: false));
+        rig.Handler.Reply(HttpMethod.Get, OrderPath, HttpStatusCode.Found, string.Empty);
 
         var failure = await Assert.ThrowsAsync<LemonSqueezyApiException>(
             () => rig.Client.GetOrderAsync("1234", CancellationToken.None));
 
-        Assert.Equal("TooLarge", failure.Kind.ToString());
+        Assert.Equal("UnexpectedStatus", failure.Kind.ToString());
+        Assert.Equal(HttpStatusCode.Found, failure.HttpStatus);
+        Assert.Single(rig.Handler.Requests);
     }
 
-    /// <summary>A body of exactly the cap is read, announced or not.</summary>
-    /// <param name="announced">Whether the body announces its length.</param>
+    /// <summary>
+    /// The client the host gives the plugin keeps the redirect rule of the plugin contract, which the plugin relies on
+    /// when it takes a 3xx answer for a failure.
+    /// </summary>
     /// <returns>A task that completes when the assertions have run.</returns>
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task TooLarge_ABodyOfExactlyTheCap_IsRead(bool announced)
+    [Fact]
+    public async Task Redirect_TheClientOfTheHost_ReturnsTheRedirectAnswerAsItIs()
     {
-        using var rig = new ApiClientRig();
-        var text = PaddedOrder(LemonSqueezyApiClient.MaxResponseBytes);
-        rig.Handler.ReplyWith(
-            HttpMethod.Get, OrderPath, new FakeReply(HttpStatusCode.OK, text, AnnouncesLength: announced));
-
-        var order = await rig.Client.GetOrderAsync("1234", CancellationToken.None);
-
-        Assert.Equal("1234", order?.Id);
-        Assert.Equal(1048576, LemonSqueezyApiClient.MaxResponseBytes);
+        await PluginHttpContract.AssertRedirectIsNotFollowedAsync(
+            () => new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }));
     }
 
     /// <summary>
@@ -497,6 +483,6 @@ public sealed class LemonSqueezyApiClientTests
 
         Assert.Throws<ArgumentException>(
             () => new LemonSqueezyApiClient(
-                http, " ", new RecordingLogger<LemonSqueezyApiClient>(), TimeProvider.System));
+                http, " ", new RecordingLogger<LemonSqueezyApiClient>(), new PluginHttp(TimeProvider.System)));
     }
 }

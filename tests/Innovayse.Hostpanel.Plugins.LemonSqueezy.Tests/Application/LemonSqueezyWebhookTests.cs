@@ -346,11 +346,12 @@ public sealed class LemonSqueezyWebhookTests
 
         Assert.Equal(LemonSqueezySamples.OrderId, filled);
         Assert.Equal("5678", harness.Store.Values[OrderKey]);
+        Assert.Empty(harness.Store.Lifetimes);
     }
 
     /// <summary>
     /// A full refund keeps the record of the order, because the host may retry the last refund after its answer was
-    /// lost and must still find the order; a notice for another order never replaces it.
+    /// lost and must still find the order, and lets it expire; a notice for another order never replaces it.
     /// </summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]
@@ -367,6 +368,7 @@ public sealed class LemonSqueezyWebhookTests
 
         Assert.Equal((int)HttpStatusCode.OK, reply.Status);
         Assert.Equal(LemonSqueezySamples.OrderId, harness.Store.Values[OrderKey]);
+        Assert.Equal(LemonSqueezyOrderStore.FinishedLifetime, harness.Store.Lifetimes[OrderKey]);
         Assert.DoesNotContain(harness.Store.Operations, op => op.StartsWith("remove", StringComparison.Ordinal));
     }
 
@@ -453,8 +455,7 @@ public sealed class LemonSqueezyWebhookTests
         Assert.Equal((int)HttpStatusCode.ServiceUnavailable, reply.Status);
         Assert.Equal("Try again later", TextOf(reply));
         var warning = Assert.Single(harness.Logger.Warnings);
-        Assert.Contains("InvalidOperationException", warning, StringComparison.Ordinal);
-        Assert.DoesNotContain("SECRET-STORE-DETAIL", warning, StringComparison.Ordinal);
+        Assert.Contains("store is full", warning, StringComparison.Ordinal);
     }
 
     /// <summary>

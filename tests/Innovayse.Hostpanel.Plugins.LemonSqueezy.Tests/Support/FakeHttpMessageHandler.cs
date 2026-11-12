@@ -90,10 +90,7 @@ internal sealed class FakeHttpMessageHandler : HttpMessageHandler
             await reply.Interruption(cancellationToken);
         }
 
-        var content = reply.Content
-            ?? (reply.AnnouncesLength
-                ? (HttpContent)new StringContent(reply.Body, Encoding.UTF8, "application/vnd.api+json")
-                : new UnsizedContent(reply.Body));
+        var content = reply.Content ?? new StringContent(reply.Body, Encoding.UTF8, "application/vnd.api+json");
         return new HttpResponseMessage(reply.Status)
         {
             Content = content,

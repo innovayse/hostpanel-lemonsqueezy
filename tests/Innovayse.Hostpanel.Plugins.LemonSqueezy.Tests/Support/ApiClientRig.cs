@@ -1,3 +1,4 @@
+using Hostpanel.Sdk.Plugins.Http;
 using Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure.Http;
 using Microsoft.Extensions.Time.Testing;
 
@@ -16,7 +17,7 @@ internal sealed class ApiClientRig : IDisposable
     public ApiClientRig()
     {
         _http = new HttpClient(Handler);
-        Client = new LemonSqueezyApiClient(_http, ApiKey, Logger, Time);
+        Client = new LemonSqueezyApiClient(_http, ApiKey, Logger, new PluginHttp(Time));
     }
 
     /// <summary>Gets the fake Lemon Squeezy the client talks to.</summary>

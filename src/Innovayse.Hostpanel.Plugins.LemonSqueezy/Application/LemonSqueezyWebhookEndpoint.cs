@@ -175,12 +175,11 @@ internal sealed class LemonSqueezyWebhookEndpoint
         {
             await ApplyAsync(name, LemonSqueezyStatusWords.Order(delivery.Status), delivery.OrderNumber, orderId, ct);
         }
-        catch (LemonSqueezyStoreException ex)
+        catch (LemonSqueezyStoreException)
         {
-            // The store refuses a write when it is full or unavailable. Only the type of its exception is reported: a
-            // message could repeat what was written. A fault of the plugin's own code is not caught here.
-            _logger.LogWarning(
-                "A Lemon Squeezy order could not be recorded in the plugin store: {Reason}", ex.CauseType);
+            // The store refuses a write only when it holds the most keys it may. A fault of the plugin's own code, or
+            // any other failure of the host's store, is not caught here.
+            _logger.LogWarning("A Lemon Squeezy order could not be recorded: the plugin store is full");
             return Text(HttpStatusCode.ServiceUnavailable, StoreUnavailable);
         }
 
@@ -254,10 +253,13 @@ internal sealed class LemonSqueezyWebhookEndpoint
             return;
         }
 
+        // An order refunded in full needs its key only for a late retry of the last refund, so it is let expire.
+        var finished = status == LemonSqueezyOrderStatus.Refunded;
         switch (name)
         {
             case LemonSqueezyWebhookEvent.OrderCreated:
-                if (await _orders.RecordAsync(orderNumber, orderId, true, ct) == LemonSqueezyRecordOutcome.Replaced)
+                if (await _orders.RecordAsync(orderNumber, orderId, true, finished, ct)
+                    == LemonSqueezyRecordOutcome.Replaced)
                 {
                     // A later order replaces an earlier one of the same checkout, which may be one that failed.
                     _logger.LogInformation(
@@ -269,8 +271,8 @@ internal sealed class LemonSqueezyWebhookEndpoint
                 return;
             case LemonSqueezyWebhookEvent.OrderRefunded:
                 // A refund notice only fills a gap; it never replaces the order a checkout already names, and a full
-                // refund does not remove it, because the host may retry the last refund.
-                await _orders.RecordAsync(orderNumber, orderId, false, ct);
+                // refund does not remove it, because the host may retry the last refund; it only lets it expire.
+                await _orders.RecordAsync(orderNumber, orderId, false, finished, ct);
                 return;
             case LemonSqueezyWebhookEvent.Unknown:
             default:

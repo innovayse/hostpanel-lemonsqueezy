@@ -71,7 +71,6 @@ internal sealed class LemonSqueezyStatusReader
     /// a state, so the host asks again.
     /// </exception>
     /// <exception cref="ArgumentOutOfRangeException">The order status read is not a defined status.</exception>
-    /// <exception cref="LemonSqueezyStoreException">The plugin store failed.</exception>
     public async Task<GatewayPaymentStatus?> ReadAsync(string checkoutId, CancellationToken ct)
     {
         var location = await _locator.FindAsync(checkoutId, ct);
