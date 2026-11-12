@@ -253,12 +253,10 @@ internal sealed class LemonSqueezyWebhookEndpoint
             return;
         }
 
-        // An order refunded in full needs its key only for a late retry of the last refund, so it is let expire.
-        var finished = status == LemonSqueezyOrderStatus.Refunded;
         switch (name)
         {
             case LemonSqueezyWebhookEvent.OrderCreated:
-                if (await _orders.RecordAsync(orderNumber, orderId, true, finished, ct)
+                if (await _orders.RecordAsync(orderNumber, orderId, true, ct)
                     == LemonSqueezyRecordOutcome.Replaced)
                 {
                     // A later order replaces an earlier one of the same checkout, which may be one that failed.
@@ -271,8 +269,8 @@ internal sealed class LemonSqueezyWebhookEndpoint
                 return;
             case LemonSqueezyWebhookEvent.OrderRefunded:
                 // A refund notice only fills a gap; it never replaces the order a checkout already names, and a full
-                // refund does not remove it, because the host may retry the last refund; it only lets it expire.
-                await _orders.RecordAsync(orderNumber, orderId, false, finished, ct);
+                // refund does not remove it, because the host may retry the last refund.
+                await _orders.RecordAsync(orderNumber, orderId, false, ct);
                 return;
             case LemonSqueezyWebhookEvent.Unknown:
             default:

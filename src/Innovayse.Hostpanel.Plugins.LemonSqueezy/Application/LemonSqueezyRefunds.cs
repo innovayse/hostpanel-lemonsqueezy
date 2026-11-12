@@ -148,7 +148,7 @@ internal sealed class LemonSqueezyRefunds
         }
 
         // Written before the request: the request may be made although its answer never arrives.
-        var started = await _orders.StartRefundAsync(
+        await _orders.StartRefundAsync(
             orderNumber, recorded, instruction.RefundId, instruction.AmountMinor, expected, ct);
         var updated = await SendAsync(orderNumber, recorded, instruction, ct);
         if (!updated.IsFor(orderId)
@@ -157,12 +157,6 @@ internal sealed class LemonSqueezyRefunds
         {
             _logger.LogWarning("Lemon Squeezy order {OrderId} did not confirm the refund", orderId);
             throw new LemonSqueezyRejectedException(LemonSqueezyRejection.RefundNotConfirmed);
-        }
-
-        if (updated.RefundedMinor >= total)
-        {
-            // Nothing is left to refund, so only a retry of this refund can still need the entry; let it expire.
-            await _orders.FinishAsync(orderNumber, started, ct);
         }
 
         _logger.LogInformation(

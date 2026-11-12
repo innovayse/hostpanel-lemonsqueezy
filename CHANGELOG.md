@@ -6,6 +6,23 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.0.2]
+
+A patch release; `minHostVersion` is unchanged.
+
+### Fixed
+
+- The record of an order refunded in full no longer expires after 30 days, which 1.0.1 introduced. The record is what
+  answers the retry of the last refund with the same reference, and what a late webhook finds instead of recording the
+  order again, so it is kept for good like every other record. A write now never carries a time to live; the conditional
+  first write is kept. The cost is that a paid order keeps its key, so the limit of about one thousand paid orders in
+  the README applies to refunded orders as well.
+
+### Tests
+
+- A record written for a part refund, a full refund and a webhook has no time to live, and a repeat, a refund retry and
+  a refund journal are still answered from the record after the longest time to live the host allows.
+
 ## [1.0.1]
 
 Built against `Hostpanel.Sdk` 3.7.0; the pin moves from 3.5.0 to `[3.7.0]`. Nothing changes for the user.

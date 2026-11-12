@@ -45,6 +45,20 @@ internal sealed class FakePluginStore : IPluginStoreAdvanced
     /// <summary>Gets how many times a value was written.</summary>
     public int Writes { get; private set; }
 
+    /// <summary>
+    /// Lets time pass the way the host's store does: every key whose time to live is not longer than the time that
+    /// passed is gone, and a key written without one stays.
+    /// </summary>
+    /// <param name="elapsed">The time that passed.</param>
+    public void Elapse(TimeSpan elapsed)
+    {
+        foreach (var key in _lifetimes.Where(pair => pair.Value <= elapsed).Select(pair => pair.Key).ToList())
+        {
+            _values.Remove(key);
+            _lifetimes.Remove(key);
+        }
+    }
+
     /// <inheritdoc/>
     public Task<string?> GetAsync(string key, CancellationToken ct)
     {

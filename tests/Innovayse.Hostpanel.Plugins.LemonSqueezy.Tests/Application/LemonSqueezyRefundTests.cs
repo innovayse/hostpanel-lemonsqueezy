@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Text.Json;
 using Hostpanel.Sdk.Plugins.Payment;
+using Hostpanel.Sdk.Plugins.Store;
 using Innovayse.Hostpanel.Plugins.LemonSqueezy.Domain;
 using Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure.Exceptions;
 using Innovayse.Hostpanel.Plugins.LemonSqueezy.Tests.Support;
@@ -276,25 +277,49 @@ public sealed class LemonSqueezyRefundTests
     }
 
     /// <summary>
-    /// A refund that brings the refunded total up to the total of the order makes its record expire, because only a
-    /// retry of that refund can still need it; a part refund leaves the record for good.
+    /// A refund, a part refund or one that brings the refunded total up to the total of the order, never makes its
+    /// record expire, because the retry of the last refund may come at any time.
     /// </summary>
     /// <param name="amountMinor">The amount refunded, in cents.</param>
-    /// <param name="expires">Whether the record is expected to expire.</param>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Theory]
-    [InlineData(2500, true)]
-    [InlineData(500, false)]
-    public async Task RefundAsync_TheRecordOfAnOrder_ExpiresOnlyOnceTheOrderIsRefundedInFull(
-        long amountMinor, bool expires)
+    [InlineData(2500)]
+    [InlineData(500)]
+    public async Task RefundAsync_TheRecordOfAnOrder_NeverExpires(long amountMinor)
     {
         using var harness = await PreparedAsync(
             refund: LemonSqueezySamples.Order(refunded: amountMinor.ToString(CultureInfo.InvariantCulture)));
 
         await harness.Gateway.RefundAsync(Instruction(amountMinor), CancellationToken.None);
 
-        Assert.Equal(expires, harness.Store.Lifetimes.ContainsKey(OrderKey));
+        Assert.Empty(harness.Store.Lifetimes);
         Assert.StartsWith(LemonSqueezySamples.OrderId + ";", harness.Store.Values[OrderKey], StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The retry of the last refund that comes after the longest time the host's store keeps a value is still answered
+    /// from the record of the order with the same reference, and sends nothing.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task RefundAsync_ARetryAfterTheLongestTimeToLive_AnswersTheSameReferenceAndSendsNothing()
+    {
+        using var harness = await PreparedAsync(refundInterruption: FakeInterruptions.Transport);
+        harness.Handler.Reply(
+            HttpMethod.Get,
+            GatewayHarness.OrderPath,
+            HttpStatusCode.OK,
+            LemonSqueezySamples.Order(status: "\"refunded\"", refunded: "2500"));
+        await Assert.ThrowsAsync<LemonSqueezyApiException>(
+            () => harness.Gateway.RefundAsync(Instruction(2500), CancellationToken.None));
+        var notice = LemonSqueezySamples.Webhook(eventName: "\"order_refunded\"", status: "\"refunded\"");
+        await harness.Gateway.HandleAsync(LemonSqueezySamples.SignedDelivery(notice), CancellationToken.None);
+
+        harness.Store.Elapse(PluginStoreLimits.MaxTimeToLive + TimeSpan.FromDays(1));
+        var reference = await harness.Gateway.RefundAsync(Instruction(2500), CancellationToken.None);
+
+        Assert.Equal("lsq-refund-1234-2500", reference);
+        Assert.Equal(1, harness.Handler.Count(HttpMethod.Post, GatewayHarness.RefundPath));
     }
 
     /// <summary>A store that cannot take the journal sends nothing.</summary>
