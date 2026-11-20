@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -24,6 +25,18 @@ internal static class LemonSqueezyOrderLink
     /// The prefix of every store key of an order, which keeps the plugin's keys apart from any other.
     /// </summary>
     private const string KeyPrefix = "lsq:order:";
+
+    /// <summary>The number of values one hexadecimal digit takes.</summary>
+    private const int HexDigits = 16;
+
+    /// <summary>
+    /// Gets the sixteen key prefixes that together cover every store key of an order: the prefix of the keys and one
+    /// hexadecimal digit of the digest. Listing them one by one counts the keys without a listing of the whole store,
+    /// which the host cuts off at a fixed number of keys.
+    /// </summary>
+    public static IReadOnlyList<string> KeyPartitions { get; } =
+        Enumerable.Range(0, HexDigits).Select(digit => KeyPrefix + digit.ToString("x", CultureInfo.InvariantCulture))
+            .ToList();
 
     /// <summary>
     /// Tells whether a text can be an order number: one to 64 characters, no control character and no space around it.

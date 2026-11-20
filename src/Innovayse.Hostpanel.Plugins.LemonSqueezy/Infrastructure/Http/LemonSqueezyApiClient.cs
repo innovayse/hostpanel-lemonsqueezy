@@ -15,7 +15,8 @@ using Microsoft.Extensions.Logging;
 namespace Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure.Http;
 
 /// <summary>
-/// Low-level HTTP client for the Lemon Squeezy API calls this plugin uses: checkouts, orders and refunds. It turns
+/// Low-level HTTP client for the Lemon Squeezy API calls this plugin uses: checkouts, orders, refunds and the reads of
+/// a store and a variant. It turns
 /// every failure into a <see cref="LemonSqueezyApiException"/> and never logs or reports the API key or a response
 /// body. An answer is read only up to <see cref="MaxResponseBytes"/>, and only when it comes from the API host.
 /// </summary>
@@ -138,6 +139,40 @@ internal sealed class LemonSqueezyApiClient : ILemonSqueezyApi
         var text = await SendAsync(HttpMethod.Post, LemonSqueezyEndpoints.OrderRefund(orderId), operation, body, ct);
         var resource = Read<LemonSqueezyOrderAttributesWire>(text, LemonSqueezyRequests.OrdersType, operation);
         return resource.Attributes?.ToDomain(resource.Id) ?? throw Unreadable(operation);
+    }
+
+    /// <inheritdoc/>
+    /// <exception cref="LemonSqueezyApiException">Lemon Squeezy refused the call or could not be reached.</exception>
+    public async Task<LemonSqueezyStore?> GetStoreAsync(string storeId, CancellationToken ct)
+    {
+        const string operation = LemonSqueezyOperations.GetStore;
+        try
+        {
+            var text = await SendAsync(HttpMethod.Get, LemonSqueezyEndpoints.Store(storeId), operation, null, ct);
+            var resource = Read<LemonSqueezyStoreAttributesWire>(text, LemonSqueezyRequests.StoresType, operation);
+            return resource.Attributes?.ToDomain(resource.Id) ?? throw Unreadable(operation);
+        }
+        catch (LemonSqueezyApiException ex) when (ex.Kind == LemonSqueezyFailureKind.NotFound)
+        {
+            return null;
+        }
+    }
+
+    /// <inheritdoc/>
+    /// <exception cref="LemonSqueezyApiException">Lemon Squeezy refused the call or could not be reached.</exception>
+    public async Task<LemonSqueezyVariant?> GetVariantAsync(string variantId, CancellationToken ct)
+    {
+        const string operation = LemonSqueezyOperations.GetVariant;
+        try
+        {
+            var text = await SendAsync(HttpMethod.Get, LemonSqueezyEndpoints.Variant(variantId), operation, null, ct);
+            var resource = Read<LemonSqueezyVariantAttributesWire>(text, LemonSqueezyRequests.VariantsType, operation);
+            return resource.Attributes?.ToDomain(resource.Id) ?? throw Unreadable(operation);
+        }
+        catch (LemonSqueezyApiException ex) when (ex.Kind == LemonSqueezyFailureKind.NotFound)
+        {
+            return null;
+        }
     }
 
     /// <summary>Builds the exception for an answer that is not the document the call promises.</summary>

@@ -521,4 +521,65 @@ public sealed class LemonSqueezyGetStatusTests
             harness.Handler.Requests,
             r => Assert.Equal("Bearer " + GatewayHarness.LiveApiKey, r.Headers["Authorization"]));
     }
+
+    /// <summary>
+    /// A store that adds tax on top charges a total above the invoice. The order counts as paid for the subtotal, which
+    /// is what the checkout asked for, and the answer carries that amount, not the total with the tax.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task GetStatusAsync_TaxAddedOnTop_IsPaidForTheSubtotal()
+    {
+        using var harness = await PreparedAsync(
+            order: LemonSqueezySamples.Order(total: "3000", subtotal: "2500", taxInclusive: "false"));
+
+        var status = await StatusAsync(harness);
+
+        Assert.Equal(GatewayPaymentState.Paid, status.State);
+        Assert.Equal(2500, status.AmountMinor);
+        Assert.Empty(harness.Logger.Warnings);
+    }
+
+    /// <summary>
+    /// With tax added on top, a subtotal that is not the amount of the checkout is never paid, even when the total
+    /// happens to equal it.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task GetStatusAsync_TaxAddedOnTopAndAnotherSubtotal_IsPendingWithAWarning()
+    {
+        using var harness = await PreparedAsync(
+            order: LemonSqueezySamples.Order(total: "2500", subtotal: "2400", taxInclusive: "false"));
+
+        var status = await StatusAsync(harness);
+
+        Assert.Equal(GatewayPaymentState.Pending, status.State);
+        Assert.Contains(harness.Logger.Warnings, w => w.Contains("tax left out", StringComparison.Ordinal));
+    }
+
+    /// <summary>With the tax inside the price the total is the amount, so a larger total is never paid.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task GetStatusAsync_TaxInsideThePriceAndAnotherTotal_IsPending()
+    {
+        using var harness = await PreparedAsync(
+            order: LemonSqueezySamples.Order(total: "3000", subtotal: "2500", taxInclusive: "true"));
+
+        var status = await StatusAsync(harness);
+
+        Assert.Equal(GatewayPaymentState.Pending, status.State);
+    }
+
+    /// <summary>An order that does not say how it was priced is never paid, because its amount cannot be
+    /// told.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task GetStatusAsync_AnOrderThatDoesNotSayHowItWasPriced_IsPending()
+    {
+        using var harness = await PreparedAsync(order: LemonSqueezySamples.Order(taxInclusive: "null"));
+
+        var status = await StatusAsync(harness);
+
+        Assert.Equal(GatewayPaymentState.Pending, status.State);
+    }
 }

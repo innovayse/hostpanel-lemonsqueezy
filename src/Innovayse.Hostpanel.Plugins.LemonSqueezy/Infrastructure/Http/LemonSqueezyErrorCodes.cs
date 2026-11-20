@@ -38,6 +38,8 @@ internal static class LemonSqueezyErrorCodes
         "/data/attributes/product_options/redirect_url",
         "/data/attributes/product_options/enabled_variants",
         "/data/attributes/checkout_options/discount",
+        "/data/attributes/checkout_options/locale",
+        "/data/attributes/checkout_data/email",
         "/data/attributes/checkout_data/custom",
         "/data/attributes/amount",
         "/data/relationships/store",

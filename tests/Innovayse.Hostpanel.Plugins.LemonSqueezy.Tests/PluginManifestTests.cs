@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Hostpanel.Sdk.Plugins.Endpoints;
 using Hostpanel.Sdk.Plugins.Enums;
+using Hostpanel.Sdk.Plugins.Lifecycle;
 using Hostpanel.Sdk.Plugins.Manifest;
 using Hostpanel.Sdk.Plugins.Payment;
 using Hostpanel.Sdk.Plugins.Store;
@@ -105,6 +106,17 @@ public sealed class PluginManifestTests
         Assert.Contains(constructor.GetParameters(), parameter => parameter.ParameterType == typeof(IPluginStore));
         Assert.DoesNotContain(
             constructor.GetParameters(), parameter => parameter.ParameterType == typeof(TimeProvider));
+    }
+
+    /// <summary>
+    /// The gateway reports the status behind Test Connection; the host finds it by the interface, so the manifest
+    /// declares no capability for it.
+    /// </summary>
+    [Fact]
+    public void Gateway_ReportsTheConnectionStatus()
+    {
+        Assert.True(typeof(IPluginStatus).IsAssignableFrom(typeof(LemonSqueezyPaymentGateway)));
+        Assert.Equal(new[] { PluginCapabilities.Endpoints }, Load().Capabilities.ToArray());
     }
 
     /// <summary>The plugin compiles against the SDK major the host requires.</summary>

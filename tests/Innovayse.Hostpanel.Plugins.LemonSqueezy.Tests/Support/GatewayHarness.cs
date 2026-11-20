@@ -1,3 +1,4 @@
+using Hostpanel.Sdk.Plugins.Store;
 using Innovayse.Hostpanel.Plugins.LemonSqueezy.Application;
 using Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure.Configuration;
 using Microsoft.Extensions.Configuration;
@@ -38,7 +39,11 @@ internal sealed class GatewayHarness : IDisposable
 
     /// <summary>Initializes the harness.</summary>
     /// <param name="overrides">Settings to replace; a <see langword="null"/> value removes the setting.</param>
-    public GatewayHarness(IReadOnlyDictionary<string, string?>? overrides = null)
+    /// <param name="store">
+    /// The store the gateway is given instead of <see cref="Store"/>, for a host whose store is another kind;
+    /// <see langword="null"/> gives it <see cref="Store"/>.
+    /// </param>
+    public GatewayHarness(IReadOnlyDictionary<string, string?>? overrides = null, IPluginStore? store = null)
     {
         var settings = new Dictionary<string, string?>
         {
@@ -57,7 +62,7 @@ internal sealed class GatewayHarness : IDisposable
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
         _http = new HttpClient(Handler);
         Factory = new FakeHttpClientFactory(_http);
-        Gateway = new LemonSqueezyPaymentGateway(configuration, Logger, Factory, Store, Time);
+        Gateway = new LemonSqueezyPaymentGateway(configuration, Logger, Factory, store ?? Store, Time);
     }
 
     /// <summary>

@@ -9,6 +9,14 @@ namespace Innovayse.Hostpanel.Plugins.LemonSqueezy.Domain;
 /// <param name="VariantId">The id of the variant the checkout is created on.</param>
 /// <param name="TestMode">Whether the checkout is created in test mode.</param>
 /// <param name="ExpiresAt">When the checkout expires.</param>
+/// <param name="PayerEmail">
+/// The payer's e-mail address that prefills the checkout, already checked by <see cref="LemonSqueezyPayerEmails"/>, or
+/// <see langword="null"/> to leave it for the payer to type. Personal data: never logged.
+/// </param>
+/// <param name="Locale">
+/// The language of the checkout page, a code Lemon Squeezy documents (<see cref="LemonSqueezyLocales"/>), or
+/// <see langword="null"/> for the store's own language.
+/// </param>
 internal sealed record LemonSqueezyCheckoutOrder(
     string OrderNumber,
     long AmountMinor,
@@ -17,4 +25,6 @@ internal sealed record LemonSqueezyCheckoutOrder(
     long StoreId,
     long VariantId,
     bool TestMode,
-    DateTimeOffset ExpiresAt);
+    DateTimeOffset ExpiresAt,
+    string? PayerEmail,
+    string? Locale);

@@ -26,8 +26,9 @@ is an external plugin: a separate .NET class library that references only the pu
 
 | Host operation | Lemon Squeezy API | Notes |
 |---|---|---|
-| Start a payment | `POST /v1/checkouts` | A checkout on the configured variant with `custom_price` set to the invoice amount in cents, `checkout_data.custom.hostpanel_order` set to the host order number, `product_options.redirect_url` set to the host return address (it must be an absolute `https` address), `product_options.name` set to the invoice text or else the order number (cut to 100 characters, a limit the plugin chose because the reference states none), `product_options.enabled_variants` set to the one variant, `checkout_options.discount` set to `false` (the reference says `false` hides the discount code field; a discount would change the total, so the order would not match the price of the checkout and stay pending), `expires_at` 24 hours after the call (`LemonSqueezyPaymentGateway.CheckoutLifetime`), and `test_mode` matching the mode. The checkout id, a UUID, is the gateway order id. Before the payer is sent anywhere, the answer must carry a UUID id, the configured store and variant, the test flag of the mode, the price that was asked for and the order number that was sent, and the page address must be an `https` address on exactly one name below `lemonsqueezy.com` (not the API host, default port, no user information). Anything else is refused. The language of the instruction is not sent. |
+| Start a payment | `POST /v1/checkouts` | A checkout on the configured variant with `custom_price` set to the invoice amount in cents, `checkout_data.custom.hostpanel_order` set to the host order number, `product_options.redirect_url` set to the host return address (it must be an absolute `https` address), `product_options.name` set to the invoice text or else the order number (cut to 100 characters, a limit the plugin chose because the reference states none), `product_options.enabled_variants` set to the one variant, `checkout_options.discount` set to `false` (the reference says `false` hides the discount code field; a discount would change the total, so the order would not match the price of the checkout and stay pending), `expires_at` 24 hours after the call (`LemonSqueezyPaymentGateway.CheckoutLifetime`), and `test_mode` matching the mode. The checkout id, a UUID, is the gateway order id. Before the payer is sent anywhere, the answer must carry a UUID id, the configured store and variant, the test flag of the mode, the price that was asked for and the order number that was sent, and the page address must be an `https` address on exactly one name below `lemonsqueezy.com` (not the API host, default port, no user information). Anything else is refused. When the host knows the payer's e-mail address it is sent as `checkout_data.email`, so the payer does not retype it (an address that cannot be one is left out; it is sent only to Lemon Squeezy and never logged), and a language of the instruction that Lemon Squeezy documents for the page (`checkout_options.locale`: bg, hr, cs, da, nl, en, et, fil, fi, fr, de, el, hu, id, it, ja, ko, lv, lt, ms, mt, pl, pt, ro, ru, zh-CN, sk, sl, es, sv, th, tr, vi) is sent as `locale`; any other language is not sent and the page opens in the store language. |
 | Read the status | `GET /v1/checkouts/{id}`, then the store, then `GET /v1/orders/{id}` | See "How an order is found" and "Payment states". |
+| Test Connection | `GET /v1/stores/{id}`, then `GET /v1/variants/{id}` | Two authenticated reads (`IPluginStatus`). A missing or unusable setting (the webhook signing secret included), a refused key, an outage, a store or variant that does not exist for the key of the mode, and a store whose currency is not the `currency` setting are reported as unavailable, with no key and no Lemon Squeezy text. When the plugin store holds 80 percent or more of the 1000 keys the host allows (800), the report is degraded and says so. A host whose store cannot list keys gets a healthy report that says the number of kept orders is not known. |
 | Refund | `GET` checkout, `GET` order, then `POST /v1/orders/{id}/refund` | Full or partial, only for a paid order. See "Refunds". |
 | Cancel | not supported | The plugin does not implement `IPaymentCancelPlugin`. |
 
@@ -81,9 +82,9 @@ Then, by event and order status:
 The body of a webhook is never trusted for money: it decides which order to look at and nothing else.
 
 The answer is 200 for an accepted delivery, 400 for a refused one and 503 when a call to the plugin store fails. Only a
-full store is answered 503: the quota failure of the store (`PluginStoreQuotaException`) is wrapped in one typed
-exception, and any other fault, in the plugin's own code or in the host's store, is not caught, so it is never mistaken
-for a full store. Lemon Squeezy retries a delivery that is not
+full store is answered 503: the quota failure of the store (`PluginStoreQuotaException`) is caught as it is, and any
+other fault, in the plugin's own code or in the host's store, is not caught, so it is never mistaken for a full store.
+Lemon Squeezy retries a delivery that is not
 answered 200, up to three more times with exponential backoff (5, 25 and 125 seconds, per its documentation).
 
 ### What the store holds, and the limit
@@ -101,7 +102,11 @@ answered 200, up to three more times with exponential backoff (5, 25 and 125 sec
   When the cap is reached the write fails, the webhook answers 503 and logs a warning, and
   Lemon Squeezy retries for a few minutes. An order that cannot be recorded in that time is not found by a status read:
   its checkout stays pending, then is declined one hour after it expired, although the payer paid. The order is then
-  reconciled by hand in Lemon Squeezy. Watch for the 503 warning.
+  reconciled by hand in Lemon Squeezy. Watch for the 503 warning. Test Connection counts the keys (sixteen listings, one
+  for each first hexadecimal digit of the key, because the host lists at most 200 keys of a prefix) and reports the
+  plugin as degraded from 800 keys, 80 percent of the cap, so the limit is seen before the first order fails. The
+  design limit itself stays: it can only be removed by an SDK change, tracked in innovayse/hostpanel-sdk#95, which would
+  let the refund find the order without a record in the plugin store.
 - The store is deliberately not emptied at the expiry of a checkout: an entry exists only for an order Lemon Squeezy
   reported, and a refund of that order may come long after the checkout expired.
 - The first record of an order is written only if the key is free (`IPluginStoreAdvanced.SetIfAbsentAsync`), so two
@@ -131,8 +136,11 @@ text copied from an answer. The currency is matched exactly (`USD`, not `usd`).
 
 An order that says `paid` is still pending, with a warning, unless the order is the one asked for, of the configured
 store, in the configured currency, with the test flag of the mode, and its total is a positive whole number equal to the
-`custom_price` the checkout reports. The total includes tax, so a store that adds tax on top of the price will never
-match: price the product tax inclusive, or the store must collect no tax on these checkouts.
+`custom_price` the checkout reports. The amount that is compared is the one the order says it was priced with
+(`tax_inclusive`): the total when the tax is inside the price, and the subtotal when the store adds tax on top, so a tax
+that Lemon Squeezy adds on top is not counted as part of the invoice and the order is still paid for the invoice amount.
+An order that does not say how it was priced stays pending, and so does one whose amount does not match. The refund
+limit still uses the total, because that is what the order can give back.
 
 A checkout that Lemon Squeezy does not know under the key of the configured mode is declined, as the SDK defines for a
 session the gateway does not know. The other mode's key is never tried, so a test key never touches live and the
@@ -280,8 +288,18 @@ repository, because the tests never reach the network:
   and refuses a delivery when none says it.
 - The host forwards the `X-Signature` header to a callback. The signature is the lower case hexadecimal HMAC SHA-256 of
   the raw body, as the signing page's example shows.
-- An order's `total` includes tax, and `refunded_amount` is present on a read order and updated in the answer of a
-  refund. The refund answer carries no refund id.
+- An order carries `subtotal` (before tax), `total` and `tax_inclusive`, as the order object reference lists them. The
+  reference does not say whether `custom_price` is the subtotal or the total of an order. The plugin assumes that with
+  `tax_inclusive` set to `true` the total is the price, and that with `false` the subtotal is the price and the total
+  adds the tax; the sample order of the reference (subtotal 999, tax 200, total 1199) fits the second. If a store
+  reports otherwise its orders stay pending, never paid for a wrong amount, so check one test order with tax.
+- `refunded_amount` is present on a read order and updated in the answer of a refund. The refund answer carries no
+  refund id.
+- `checkout_data.email` prefills the e-mail field and `checkout_options.locale` takes the codes listed above, as the
+  create checkout reference says. A locale outside the list is never sent, so an unsupported one cannot refuse the
+  checkout, but whether the reference list is complete for your store is not checked here. `GET /v1/stores/{id}` carries
+  the store `currency` and `GET /v1/variants/{id}` answers a variant of the type `variants`; the store of a custom domain
+  and the rate limit of these reads are not stated.
 - A refund can be made for the amount asked as long as it does not exceed what is left; whether Lemon Squeezy limits
   refunds by age or by payment method is not stated, and a refusal is raised with its status.
 - A failure answer is a JSON:API `errors` list whose `title` is the reason phrase of the HTTP status and whose
@@ -300,7 +318,35 @@ repository, because the tests never reach the network:
 
 ## Open items
 
-- The 12 currencies listed are ones a store can have, all with two decimals.
+- The 12 currencies listed are ones a store can have, all with two decimals. Whether the vendor lists more store
+  currencies is not verified.
+- The documentation pages read for this release carry a banner saying that Lemon Squeezy no longer accepts new sign-ups
+  and will shut down on 31 March 2027. Confirm with Lemon Squeezy what that means for your store before you rely on the
+  plugin for new payments.
+- The plugin store still holds one key for each paid order (see "What the store holds, and the limit"), and the plain
+  store fallback stays: it is the only path on a host that does not offer `IPluginStoreAdvanced`, which the hosts
+  released so far do not implement. Both are waiting for the SDK change in innovayse/hostpanel-sdk#95.
+- Not built, with the reason: a customer portal link (needs a client page, which a payment plugin cannot serve yet),
+  webhook events beyond orders, license keys (a fulfilment plugin, not a payment plugin), usage records for metered
+  billing (needs a host contract), discount codes (needs a coupon hook in the host), an order list for reconciliation
+  (a lost webhook cannot be matched safely without the payer, see below), and a payment cancel (a checkout cannot be
+  cancelled through the API; it expires after 24 hours).
+
+### Decision: subscriptions are not used
+
+The host owns the billing cycle and creates every renewal invoice itself. A Lemon Squeezy subscription per client
+(`subscriptions`, `subscription-invoices` and their events) would charge the client a second time, once by the vendor
+and once by the host, so this plugin takes one-off payments only and the client pays each invoice on its own checkout.
+A saved payment method that could be charged outside a subscription is not used: this release did not verify that
+such a call exists, which should be confirmed with Lemon Squeezy if automatic charging is wanted.
+
+### Why a lost webhook is not reconciled from the order list
+
+`GET /v1/orders` can be filtered by store and by payer e-mail, but it cannot be filtered by the custom data that names
+the host order, and one payer may hold two invoices of the same amount. Matching an order to a checkout by e-mail,
+amount and time could credit one invoice with the payment of another, so the plugin does not do it. The checkout carries
+no order reference either, and the status call of the host passes no payer. The fix is the host signal in
+innovayse/hostpanel-sdk#95.
 
 ## Marketplace listing
 

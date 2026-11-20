@@ -14,7 +14,7 @@ public sealed class LemonSqueezyRequestsTests
     private static LemonSqueezyCheckoutOrder Order(string orderNumber, DateTimeOffset expiresAt)
     {
         return new LemonSqueezyCheckoutOrder(
-            orderNumber, 2500, "https://panel.example.test/return", "Hosting", 77, 88, true, expiresAt);
+            orderNumber, 2500, "https://panel.example.test/return", "Hosting", 77, 88, true, expiresAt, null, null);
     }
 
     /// <summary>The whole checkout body is written exactly as documented, member by member.</summary>
@@ -68,5 +68,31 @@ public sealed class LemonSqueezyRequestsTests
         Assert.Equal(
             "{\"data\":{\"type\":\"orders\",\"id\":\"1234\",\"attributes\":{\"amount\":250}}}",
             LemonSqueezyRequests.RefundOrder("1234", 250));
+    }
+
+    /// <summary>An address and a locale are written where Lemon Squeezy documents them, and nowhere else.</summary>
+    [Fact]
+    public void CreateCheckout_AnEmailAndALocale_AreWrittenInTheirDocumentedMembers()
+    {
+        var order = Order("INV-1", DateTimeOffset.UnixEpoch) with { PayerEmail = "payer@example.test", Locale = "ru" };
+
+        using var document = JsonDocument.Parse(LemonSqueezyRequests.CreateCheckout(order));
+
+        var attributes = document.RootElement.GetProperty("data").GetProperty("attributes");
+        var data = attributes.GetProperty("checkout_data");
+        Assert.Equal("payer@example.test", data.GetProperty("email").GetString());
+        Assert.Equal("INV-1", data.GetProperty("custom").GetProperty("hostpanel_order").GetString());
+        Assert.Equal("ru", attributes.GetProperty("checkout_options").GetProperty("locale").GetString());
+        Assert.False(attributes.GetProperty("checkout_options").GetProperty("discount").GetBoolean());
+    }
+
+    /// <summary>Without an address and a locale the members are left out, not written as null.</summary>
+    [Fact]
+    public void CreateCheckout_NoEmailAndNoLocale_LeavesTheMembersOut()
+    {
+        var body = LemonSqueezyRequests.CreateCheckout(Order("INV-1", DateTimeOffset.UnixEpoch));
+
+        Assert.DoesNotContain("email", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("locale", body, StringComparison.Ordinal);
     }
 }

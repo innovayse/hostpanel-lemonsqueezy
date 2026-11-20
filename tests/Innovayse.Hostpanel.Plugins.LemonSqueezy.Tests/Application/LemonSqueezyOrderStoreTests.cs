@@ -137,18 +137,18 @@ public sealed class LemonSqueezyOrderStoreTests
         Assert.Equal("1234", store.Values[Key]);
     }
 
-    /// <summary>A write the quota refuses is raised as a store failure, with no inner exception.</summary>
+    /// <summary>A write the quota refuses is raised as the host's own quota failure and is not wrapped.</summary>
     /// <param name="advanced">Whether the host offers the advanced store.</param>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task RecordAsync_AStoreThatIsFull_IsRaisedAsAStoreFailure(bool advanced)
+    public async Task RecordAsync_AStoreThatIsFull_IsRaisedAsTheQuotaFailure(bool advanced)
     {
         var fake = new FakePluginStore { FailWrites = true };
         var orders = new LemonSqueezyOrderStore(advanced ? fake : new PlainPluginStore(fake));
 
-        var failure = await Assert.ThrowsAsync<LemonSqueezyStoreException>(
+        var failure = await Assert.ThrowsAsync<PluginStoreQuotaException>(
             () => orders.RecordAsync(Number, "1234", false, CancellationToken.None));
 
         Assert.Null(failure.InnerException);
@@ -332,5 +332,43 @@ public sealed class LemonSqueezyOrderStoreTests
         }
 
         Assert.Empty(store.Values);
+    }
+
+    /// <summary>The number of keys is counted over all sixteen partitions, so more keys than one listing returns
+    /// count.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task CountAsync_ManyOrders_CountsEveryKey()
+    {
+        var store = new FakePluginStore();
+        var orders = new LemonSqueezyOrderStore(store);
+        for (var i = 0; i < 700; i++)
+        {
+            await orders.RecordAsync("INV-" + i, "1234", false, CancellationToken.None);
+        }
+
+        Assert.Equal(700, await orders.CountAsync(CancellationToken.None));
+    }
+
+    /// <summary>An empty store holds no keys, and a key of another prefix is not counted.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task CountAsync_AnEmptyStoreOrForeignKeys_CountsNothing()
+    {
+        var store = new FakePluginStore();
+        var orders = new LemonSqueezyOrderStore(store);
+        await store.SetAsync("other:key", "1", CancellationToken.None);
+
+        Assert.Equal(0, await orders.CountAsync(CancellationToken.None));
+    }
+
+    /// <summary>A host whose store cannot list keys gives no count, instead of a wrong one.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task CountAsync_OnAHostWithoutTheAdvancedStore_IsNull()
+    {
+        var orders = new LemonSqueezyOrderStore(new PlainPluginStore(new FakePluginStore()));
+
+        Assert.Null(await orders.CountAsync(CancellationToken.None));
     }
 }

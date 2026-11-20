@@ -26,15 +26,20 @@ public sealed class LemonSqueezyCreatePaymentTests
     /// <param name="orderNumber">The host order number.</param>
     /// <param name="amountMinor">The amount in cents.</param>
     /// <param name="returnUrl">The return address.</param>
+    /// <param name="payerEmail">The payer's e-mail address the host knows, or <see langword="null"/> for none.</param>
+    /// <param name="language">The language of the payment page the host asks for, or <see langword="null"/>.</param>
     /// <param name="description">The invoice text.</param>
     /// <returns>The instruction.</returns>
     internal static PaymentInstruction Instruction(
         string orderNumber = LemonSqueezySamples.OrderNumber,
         long amountMinor = LemonSqueezySamples.AmountMinor,
         string returnUrl = ReturnUrl,
-        string? description = "Hosting, one month")
+        string? description = "Hosting, one month",
+        string? payerEmail = null,
+        string? language = "en")
     {
-        return new PaymentInstruction(orderNumber, amountMinor, returnUrl, description, "en");
+        return new PaymentInstruction(
+            orderNumber, amountMinor, returnUrl, description, language, PayerEmail: payerEmail);
     }
 
     /// <summary>Sets up the answer of the create call.</summary>
@@ -394,5 +399,51 @@ public sealed class LemonSqueezyCreatePaymentTests
             e => e.Message.Contains(GatewayHarness.TestApiKey, StringComparison.Ordinal)
                 || e.Message.Contains(LemonSqueezySamples.WebhookSecret, StringComparison.Ordinal));
         Assert.DoesNotContain(harness.Logger.Entries, e => e.Level >= LogLevel.Warning);
+    }
+
+    /// <summary>
+    /// The payer's e-mail address and a documented language prefill the checkout, and the address reaches no log line.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task CreatePaymentAsync_AnEmailAndALanguage_PrefillTheCheckout()
+    {
+        using var harness = new GatewayHarness();
+        Answer(harness);
+
+        await harness.Gateway.CreatePaymentAsync(
+            Instruction(payerEmail: " payer@example.test ", language: "ru"), CancellationToken.None);
+
+        using var body = SentBody(harness);
+        var attributes = body.RootElement.GetProperty("data").GetProperty("attributes");
+        Assert.Equal("payer@example.test", attributes.GetProperty("checkout_data").GetProperty("email").GetString());
+        Assert.Equal("ru", attributes.GetProperty("checkout_options").GetProperty("locale").GetString());
+        Assert.DoesNotContain(
+            harness.Logger.Entries, entry => entry.Message.Contains("payer@example.test", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// Without an address, with one that cannot be an address, and with a language Lemon Squeezy does not document,
+    /// nothing is prefilled and the payer types it on the page, as before.
+    /// </summary>
+    /// <param name="payerEmail">The address the host passed.</param>
+    /// <param name="language">The language the host passed.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData("not an address", "hy")]
+    [InlineData("   ", "")]
+    public async Task CreatePaymentAsync_NoUsableEmailOrLanguage_PrefillsNothing(string? payerEmail, string? language)
+    {
+        using var harness = new GatewayHarness();
+        Answer(harness);
+
+        await harness.Gateway.CreatePaymentAsync(
+            Instruction(payerEmail: payerEmail, language: language), CancellationToken.None);
+
+        using var body = SentBody(harness);
+        var attributes = body.RootElement.GetProperty("data").GetProperty("attributes");
+        Assert.False(attributes.GetProperty("checkout_data").TryGetProperty("email", out _));
+        Assert.False(attributes.GetProperty("checkout_options").TryGetProperty("locale", out _));
     }
 }
