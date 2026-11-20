@@ -90,6 +90,8 @@ internal static class LemonSqueezySamples
     /// <param name="refunded">The refunded amount as a raw JSON fragment.</param>
     /// <param name="status">The status as a raw JSON fragment.</param>
     /// <param name="testMode">The test mode flag as a raw JSON fragment.</param>
+    /// <param name="subtotal">The subtotal, before tax, as a raw JSON fragment.</param>
+    /// <param name="taxInclusive">Whether the tax is inside the price, as a raw JSON fragment.</param>
     /// <returns>The JSON text.</returns>
     public static string Order(
         string id = "\"" + OrderId + "\"",
@@ -99,12 +101,34 @@ internal static class LemonSqueezySamples
         string total = "2500",
         string refunded = "0",
         string status = "\"paid\"",
-        string testMode = "true")
+        string testMode = "true",
+        string subtotal = "2500",
+        string taxInclusive = "true")
     {
         return "{\"jsonapi\":{\"version\":\"1.0\"},\"data\":{\"type\":\"" + type + "\",\"id\":" + id
             + ",\"attributes\":{\"store_id\":" + storeId + ",\"customer_id\":1,\"currency\":" + currency
-            + ",\"subtotal\":2500,\"tax\":0,\"total\":" + total + ",\"refunded_amount\":" + refunded
+            + ",\"subtotal\":" + subtotal + ",\"tax\":0,\"total\":" + total + ",\"refunded_amount\":" + refunded
+            + ",\"tax_inclusive\":" + taxInclusive
             + ",\"status\":" + status + ",\"refunded\":false,\"test_mode\":" + testMode + "}}}";
+    }
+
+    /// <summary>Builds the answer of a store read, as a JSON:API document.</summary>
+    /// <param name="id">The store id as a raw JSON fragment.</param>
+    /// <param name="currency">The currency as a raw JSON fragment.</param>
+    /// <returns>The JSON text.</returns>
+    public static string Store(string id = "\"77\"", string currency = "\"USD\"")
+    {
+        return "{\"jsonapi\":{\"version\":\"1.0\"},\"data\":{\"type\":\"stores\",\"id\":" + id
+            + ",\"attributes\":{\"name\":\"Synthetic store\",\"currency\":" + currency + "}}}";
+    }
+
+    /// <summary>Builds the answer of a variant read, as a JSON:API document.</summary>
+    /// <param name="id">The variant id as a raw JSON fragment.</param>
+    /// <returns>The JSON text.</returns>
+    public static string Variant(string id = "\"88\"")
+    {
+        return "{\"jsonapi\":{\"version\":\"1.0\"},\"data\":{\"type\":\"variants\",\"id\":" + id
+            + ",\"attributes\":{\"name\":\"Synthetic variant\",\"status\":\"published\"}}}";
     }
 
     /// <summary>Builds the body of a failure answer.</summary>

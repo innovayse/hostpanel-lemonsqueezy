@@ -79,4 +79,20 @@ public sealed class LemonSqueezyOrderLinkTests
         Assert.Throws<ArgumentException>(() => LemonSqueezyOrderLink.StoreKey(string.Empty));
         Assert.Throws<ArgumentException>(() => LemonSqueezyOrderLink.StoreKey(" INV-1"));
     }
+
+    /// <summary>The sixteen partitions are valid key prefixes and every order key starts with exactly one of
+    /// them.</summary>
+    [Fact]
+    public void KeyPartitions_EveryStoreKey_StartsWithExactlyOnePartition()
+    {
+        Assert.Equal(16, LemonSqueezyOrderLink.KeyPartitions.Count);
+        Assert.All(LemonSqueezyOrderLink.KeyPartitions, partition => Assert.Matches(KeyCharacters, partition));
+
+        for (var i = 0; i < 200; i++)
+        {
+            var key = LemonSqueezyOrderLink.StoreKey("INV-" + i);
+
+            Assert.Single(LemonSqueezyOrderLink.KeyPartitions, p => key.StartsWith(p, StringComparison.Ordinal));
+        }
+    }
 }

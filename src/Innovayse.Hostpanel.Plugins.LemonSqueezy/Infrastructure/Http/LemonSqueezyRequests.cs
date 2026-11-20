@@ -18,10 +18,10 @@ internal static class LemonSqueezyRequests
     public const string OrdersType = "orders";
 
     /// <summary>The resource type of a store.</summary>
-    private const string StoresType = "stores";
+    public const string StoresType = "stores";
 
     /// <summary>The resource type of a variant.</summary>
-    private const string VariantsType = "variants";
+    public const string VariantsType = "variants";
 
     /// <summary>The format of the expiry: an ISO 8601 time in UTC, to the second.</summary>
     private const string ExpiryFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'";
@@ -37,9 +37,10 @@ internal static class LemonSqueezyRequests
                 new LemonSqueezyCheckoutRequestAttributesWire(
                     order.AmountMinor,
                     new LemonSqueezyProductOptionsWire(order.ProductName, order.ReturnUrl, [order.VariantId]),
-                    new LemonSqueezyCheckoutOptionsWire(Discount: false),
+                    new LemonSqueezyCheckoutOptionsWire(Discount: false, Locale: order.Locale),
                     new LemonSqueezyCustomDataWire(
-                        new Dictionary<string, string> { [LemonSqueezyOrderLink.CustomDataKey] = order.OrderNumber }),
+                        new Dictionary<string, string> { [LemonSqueezyOrderLink.CustomDataKey] = order.OrderNumber },
+                        order.PayerEmail),
                     order.ExpiresAt.UtcDateTime.ToString(ExpiryFormat, CultureInfo.InvariantCulture),
                     order.TestMode),
                 new LemonSqueezyCheckoutRelationshipsWire(

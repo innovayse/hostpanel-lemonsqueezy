@@ -14,6 +14,13 @@ namespace Innovayse.Hostpanel.Plugins.LemonSqueezy.Domain;
 /// number.
 /// </param>
 /// <param name="TestMode">Whether the order belongs to test mode, or <see langword="null"/> when not reported.</param>
+/// <param name="SubtotalMinor">
+/// The subtotal of the order in cents, before tax, or <see langword="null"/> when none was reported or it is not a
+/// whole number.
+/// </param>
+/// <param name="TaxInclusive">
+/// Whether the order was priced with the tax inside the price, or <see langword="null"/> when not reported.
+/// </param>
 internal sealed record LemonSqueezyOrder(
     string? Id,
     long? StoreId,
@@ -21,8 +28,22 @@ internal sealed record LemonSqueezyOrder(
     string? Currency,
     long? TotalMinor,
     long? RefundedMinor,
-    bool? TestMode)
+    bool? TestMode,
+    long? SubtotalMinor,
+    bool? TaxInclusive)
 {
+    /// <summary>
+    /// Gets what the payer paid for the invoice, in cents: the total when the tax is inside the price, and the subtotal
+    /// when tax is added on top of it, so a tax the store adds never counts as part of the invoice. It is
+    /// <see langword="null"/> when the order does not say which way it was priced or the amount is unreadable.
+    /// </summary>
+    public long? InvoiceAmountMinor => TaxInclusive switch
+    {
+        true => TotalMinor,
+        false => SubtotalMinor,
+        null => null,
+    };
+
     /// <summary>Tells whether this is the order that was asked for.</summary>
     /// <param name="requestedId">The order id that was asked for.</param>
     /// <returns><see langword="true"/> when the answer carries exactly that id.</returns>

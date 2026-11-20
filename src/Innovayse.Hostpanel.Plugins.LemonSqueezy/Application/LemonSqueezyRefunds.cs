@@ -1,4 +1,6 @@
 using Hostpanel.Sdk.Plugins.Payment;
+using Hostpanel.Sdk.Plugins.Store;
+using Innovayse.Hostpanel.Plugins.LemonSqueezy.Application.Exceptions;
 using Innovayse.Hostpanel.Plugins.LemonSqueezy.Application.Interfaces;
 using Innovayse.Hostpanel.Plugins.LemonSqueezy.Domain;
 using Innovayse.Hostpanel.Plugins.LemonSqueezy.Domain.Enums;
@@ -66,7 +68,7 @@ internal sealed class LemonSqueezyRefunds
     /// paid, Lemon Squeezy did not confirm the refund, the refund id was used for another amount, or the refund was
     /// started earlier and its outcome is unclear.
     /// </exception>
-    /// <exception cref="LemonSqueezyStoreException">The journal could not be written or cleared.</exception>
+    /// <exception cref="PluginStoreQuotaException">The journal could not be written or cleared.</exception>
     /// <exception cref="Exception">
     /// A failure of a call to Lemon Squeezy. A refund request that timed out may still have been made, so it is raised,
     /// and the host's retry finds it through the refunded total, or is refused as unclear while the order does not
@@ -188,7 +190,7 @@ internal sealed class LemonSqueezyRefunds
     /// <param name="ct">Cancellation token.</param>
     /// <returns>The order as Lemon Squeezy reports it after the refund.</returns>
     /// <exception cref="LemonSqueezyCallException">The call failed.</exception>
-    /// <exception cref="LemonSqueezyStoreException">The journal could not be cleared.</exception>
+    /// <exception cref="PluginStoreQuotaException">The journal could not be cleared.</exception>
     private async Task<LemonSqueezyOrder> SendAsync(
         string orderNumber, LemonSqueezyOrderRecord recorded, RefundInstruction instruction, CancellationToken ct)
     {

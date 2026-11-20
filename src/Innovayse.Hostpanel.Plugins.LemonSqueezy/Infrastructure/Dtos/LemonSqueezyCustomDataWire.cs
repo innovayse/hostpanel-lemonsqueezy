@@ -2,7 +2,16 @@ using System.Text.Json.Serialization;
 
 namespace Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure.Dtos;
 
-/// <summary>The <c>checkout_data</c> of a create checkout request: the custom data the webhook returns.</summary>
+/// <summary>
+/// The <c>checkout_data</c> of a create checkout request: the e-mail address that prefills the page and the custom data
+/// the webhook returns.
+/// </summary>
 /// <param name="Custom">The custom data, by name.</param>
+/// <param name="Email">
+/// The payer's address that prefills the checkout; left out of the request when <see langword="null"/>. Personal data.
+/// </param>
 internal sealed record LemonSqueezyCustomDataWire(
-    [property: JsonPropertyName("custom")] IReadOnlyDictionary<string, string> Custom);
+    [property: JsonPropertyName("custom")] IReadOnlyDictionary<string, string> Custom,
+    [property: JsonPropertyName("email")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? Email = null);

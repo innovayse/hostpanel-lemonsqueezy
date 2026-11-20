@@ -34,4 +34,20 @@ internal static class LemonSqueezyEndpoints
     {
         return Order(orderId) + "/refund";
     }
+
+    /// <summary>Builds the path of one store.</summary>
+    /// <param name="storeId">The store id.</param>
+    /// <returns>The path.</returns>
+    public static string Store(string storeId)
+    {
+        return "/v1/stores/" + Uri.EscapeDataString(storeId);
+    }
+
+    /// <summary>Builds the path of one variant.</summary>
+    /// <param name="variantId">The variant id.</param>
+    /// <returns>The path.</returns>
+    public static string Variant(string variantId)
+    {
+        return "/v1/variants/" + Uri.EscapeDataString(variantId);
+    }
 }

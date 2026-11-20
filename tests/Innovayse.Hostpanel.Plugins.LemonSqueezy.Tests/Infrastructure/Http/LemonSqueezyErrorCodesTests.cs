@@ -38,6 +38,8 @@ public sealed class LemonSqueezyErrorCodesTests
     [InlineData("/data/attributes/expires_at")]
     [InlineData("/data/attributes/product_options/redirect_url")]
     [InlineData("/data/attributes/checkout_options/discount")]
+    [InlineData("/data/attributes/checkout_options/locale")]
+    [InlineData("/data/attributes/checkout_data/email")]
     [InlineData("/data/relationships/variant")]
     [InlineData("/data/attributes/amount")]
     public void AcceptPointer_AListedPointer_IsAccepted(string pointer)

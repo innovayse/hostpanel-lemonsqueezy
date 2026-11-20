@@ -330,7 +330,7 @@ public sealed class LemonSqueezyRefundTests
         using var harness = await PreparedAsync();
         harness.Store.FailWrites = true;
 
-        await Assert.ThrowsAsync<LemonSqueezyStoreException>(
+        await Assert.ThrowsAsync<PluginStoreQuotaException>(
             () => harness.Gateway.RefundAsync(Instruction(), CancellationToken.None));
 
         Assert.Equal(0, harness.Handler.Count(HttpMethod.Post, GatewayHarness.RefundPath));

@@ -1,4 +1,4 @@
-namespace Innovayse.Hostpanel.Plugins.LemonSqueezy.Domain;
+namespace Innovayse.Hostpanel.Plugins.LemonSqueezy.Application.Exceptions;
 
 /// <summary>
 /// A call to Lemon Squeezy failed. It is the base of the typed failures of a call, so the application layer can tell,

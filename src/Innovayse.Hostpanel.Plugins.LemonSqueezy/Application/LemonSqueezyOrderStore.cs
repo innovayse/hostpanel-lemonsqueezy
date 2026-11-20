@@ -18,8 +18,8 @@ namespace Innovayse.Hostpanel.Plugins.LemonSqueezy.Application;
 /// not even that of an order refunded in full: the host may retry the last refund after its answer was lost and must
 /// get the same reference, and a late webhook must find the order recorded instead of recording it again. The host caps
 /// the plugin at <see cref="PluginStoreLimits.MaxKeys"/> keys, so the throughput limit of this design is about that
-/// many orders that were paid. A write beyond the cap is raised as a <see cref="LemonSqueezyStoreException"/>. The
-/// first record of an order is written
+/// many orders that were paid. A write beyond the cap is raised as the host's
+/// <see cref="PluginStoreQuotaException"/>. The first record of an order is written
 /// only if the key is still free when the host's store offers that (<see cref="IPluginStoreAdvanced"/>), so two
 /// webhooks for one order cannot both record it. On a host without it the plain store is used, and the check and the
 /// write are two steps.
@@ -60,15 +60,15 @@ internal sealed class LemonSqueezyOrderStore
     /// </param>
     /// <param name="orderId">The Lemon Squeezy order id.</param>
     /// <param name="replace">
-    /// Whether an entry that names another order may be replaced. A later order for the same checkout replaces the
-    /// earlier one, because the earlier order may be one that failed; an order is never replaced by an earlier one
-    /// (order ids grow with time), so a delivery that is repeated late changes nothing. An entry that holds the journal
-    /// of a refund is never replaced, whatever the order: the journal is the only trace of a refund that may have been
-    /// made. A refund notice never replaces anything.
+    /// Whether an entry that names another order may be replaced. A later order for the same
+    /// checkout replaces the earlier one, because the earlier order may be one that failed; an order is never replaced
+    /// by an earlier one (order ids grow with time), so a delivery that is repeated late changes nothing. An entry that
+    /// holds the journal of a refund is never replaced, whatever the order: the journal is the only trace of a refund
+    /// that may have been made. A refund notice never replaces anything.
     /// </param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>How the attempt ended.</returns>
-    /// <exception cref="LemonSqueezyStoreException">The store is full.</exception>
+    /// <exception cref="PluginStoreQuotaException">The store is full.</exception>
     public async Task<LemonSqueezyRecordOutcome> RecordAsync(
         string orderNumber, string orderId, bool replace, CancellationToken ct)
     {
@@ -109,7 +109,7 @@ internal sealed class LemonSqueezyOrderStore
     /// <param name="expectedTotalMinor">The total refunded on the order once this refund is done, in cents.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>The record as it was written, with the journal.</returns>
-    /// <exception cref="LemonSqueezyStoreException">The store is full.</exception>
+    /// <exception cref="PluginStoreQuotaException">The store is full.</exception>
     public async Task<LemonSqueezyOrderRecord> StartRefundAsync(
         string orderNumber,
         LemonSqueezyOrderRecord record,
@@ -132,10 +132,38 @@ internal sealed class LemonSqueezyOrderStore
     /// <param name="record">The record as it was read.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>A task that completes when the journal is cleared.</returns>
-    /// <exception cref="LemonSqueezyStoreException">The store is full.</exception>
+    /// <exception cref="PluginStoreQuotaException">The store is full.</exception>
     public Task ClearRefundAsync(string orderNumber, LemonSqueezyOrderRecord record, CancellationToken ct)
     {
         return WriteAsync(orderNumber, record with { Refund = null }, false, ct);
+    }
+
+    /// <summary>
+    /// Counts the keys the plugin holds in its store, so the connection check can warn before the host's cap is
+    /// reached. The host lists at most <see cref="PluginStoreLimits.MaxListLimit"/> keys of a prefix and has no paging,
+    /// so the keys are counted one first digit of the digest at a time (sixteen prefixes). A prefix holding more than
+    /// that many keys is counted as that many, which can only understate the total, and the digests spread the orders
+    /// evenly.
+    /// </summary>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>
+    /// The number of keys, or <see langword="null"/> when the host's store cannot list keys
+    /// (<see cref="IPluginStoreAdvanced"/> is missing), so the number is not known.
+    /// </returns>
+    public async Task<int?> CountAsync(CancellationToken ct)
+    {
+        if (_advanced is null)
+        {
+            return null;
+        }
+
+        var count = 0;
+        foreach (var partition in LemonSqueezyOrderLink.KeyPartitions)
+        {
+            count += (await _advanced.ListKeysAsync(partition, PluginStoreLimits.MaxListLimit, ct)).Count;
+        }
+
+        return count;
     }
 
     /// <summary>Removes the entry of an order number, but only when it names the given order.</summary>
@@ -169,15 +197,15 @@ internal sealed class LemonSqueezyOrderStore
     /// <param name="orderNumber">The host's order number.</param>
     /// <param name="record">The record.</param>
     /// <param name="onlyIfAbsent">
-    /// Whether the entry is written only when the key is free, which the caller has just read; a host without
-    /// <see cref="IPluginStoreAdvanced"/> writes it anyway.
+    /// Whether the entry is written only when the key is free, which the caller has just
+    /// read; a host without <see cref="IPluginStoreAdvanced"/> writes it anyway.
     /// </param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>
-    /// <see langword="false"/> when <paramref name="onlyIfAbsent"/> was asked for and the key was taken, otherwise
-    /// <see langword="true"/>.
+    /// <see langword="false"/> when <paramref name="onlyIfAbsent"/> was asked for and the key was taken,
+    /// otherwise <see langword="true"/>.
     /// </returns>
-    /// <exception cref="LemonSqueezyStoreException">The store holds the most keys it may.</exception>
+    /// <exception cref="PluginStoreQuotaException">The store holds the most keys it may.</exception>
     private async Task<bool> WriteAsync(
         string orderNumber,
         LemonSqueezyOrderRecord record,
@@ -186,19 +214,12 @@ internal sealed class LemonSqueezyOrderStore
     {
         var key = LemonSqueezyOrderLink.StoreKey(orderNumber);
         var value = LemonSqueezyOrderRecords.Write(record);
-        try
+        if (_advanced is not null && onlyIfAbsent)
         {
-            if (_advanced is not null && onlyIfAbsent)
-            {
-                return await _advanced.SetIfAbsentAsync(key, value, null, ct);
-            }
+            return await _advanced.SetIfAbsentAsync(key, value, null, ct);
+        }
 
-            await _store.SetAsync(key, value, ct);
-            return true;
-        }
-        catch (PluginStoreQuotaException)
-        {
-            throw new LemonSqueezyStoreException();
-        }
+        await _store.SetAsync(key, value, ct);
+        return true;
     }
 }

@@ -67,8 +67,8 @@ internal sealed class LemonSqueezyStatusReader
     /// <param name="ct">Cancellation token.</param>
     /// <returns>The state, or <see langword="null"/> when Lemon Squeezy says it does not know the checkout.</returns>
     /// <exception cref="Exception">
-    /// A failure of a call to Lemon Squeezy: it refused the call, or could not be reached in time. It is never read as
-    /// a state, so the host asks again.
+    /// A failure of a call to Lemon Squeezy: it refused the call, or could not be reached
+    /// in time. It is never read as a state, so the host asks again.
     /// </exception>
     /// <exception cref="ArgumentOutOfRangeException">The order status read is not a defined status.</exception>
     public async Task<GatewayPaymentStatus?> ReadAsync(string checkoutId, CancellationToken ct)
@@ -168,7 +168,9 @@ internal sealed class LemonSqueezyStatusReader
 
     /// <summary>
     /// Checks an order that says it is paid. It counts as paid only when it is of the configured mode, in the
-    /// configured currency, and its total is a positive whole number equal to the custom price of the checkout.
+    /// configured currency, and the amount of the invoice it holds (its total when the tax is inside the price, its
+    /// subtotal when the store adds tax on top, so a tax added on top is not counted) is a positive whole number equal
+    /// to the custom price of the checkout.
     /// </summary>
     /// <param name="order">The order as Lemon Squeezy reports it.</param>
     /// <param name="orderId">The order id, which is the transaction id.</param>
@@ -186,16 +188,17 @@ internal sealed class LemonSqueezyStatusReader
             return Doubt(orderId, "is in another currency than the one this plugin charges in");
         }
 
-        if (!LemonSqueezyAmounts.IsPositive(order.TotalMinor) || order.TotalMinor != checkout.CustomPriceMinor)
+        if (!LemonSqueezyAmounts.IsPositive(order.InvoiceAmountMinor)
+            || order.InvoiceAmountMinor != checkout.CustomPriceMinor)
         {
-            return Doubt(orderId, "has a total that is not the amount the checkout asked for");
+            return Doubt(orderId, "has an amount, tax left out, that is not what the checkout asked for");
         }
 
         return new GatewayPaymentStatus(
             GatewayPaymentState.Paid,
             orderId,
             LemonSqueezyOrderStatus.Paid.ToString(),
-            order.TotalMinor,
+            order.InvoiceAmountMinor,
             _environment.Currency.Numeric);
     }
 

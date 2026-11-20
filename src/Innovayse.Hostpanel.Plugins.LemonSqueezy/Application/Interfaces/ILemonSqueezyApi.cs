@@ -33,4 +33,16 @@ internal interface ILemonSqueezyApi
     /// <param name="ct">Cancellation token.</param>
     /// <returns>The order with its refunded amount updated.</returns>
     Task<LemonSqueezyOrder> RefundOrderAsync(string orderId, long amountMinor, CancellationToken ct);
+
+    /// <summary>Reads a store. It is the cheap authenticated read the connection check makes.</summary>
+    /// <param name="storeId">The store id.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The store, or <see langword="null"/> when Lemon Squeezy says it does not know it.</returns>
+    Task<LemonSqueezyStore?> GetStoreAsync(string storeId, CancellationToken ct);
+
+    /// <summary>Reads a variant.</summary>
+    /// <param name="variantId">The variant id.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The variant, or <see langword="null"/> when Lemon Squeezy says it does not know it.</returns>
+    Task<LemonSqueezyVariant?> GetVariantAsync(string variantId, CancellationToken ct);
 }

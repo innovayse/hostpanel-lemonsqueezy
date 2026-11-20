@@ -3,6 +3,7 @@ using System.Net.Mime;
 using System.Text;
 using Hostpanel.Sdk.Plugins.Endpoints;
 using Hostpanel.Sdk.Plugins.Enums;
+using Hostpanel.Sdk.Plugins.Store;
 using Innovayse.Hostpanel.Plugins.LemonSqueezy.Application.Interfaces;
 using Innovayse.Hostpanel.Plugins.LemonSqueezy.Domain;
 using Innovayse.Hostpanel.Plugins.LemonSqueezy.Domain.Enums;
@@ -13,7 +14,8 @@ namespace Innovayse.Hostpanel.Plugins.LemonSqueezy.Application;
 /// <summary>
 /// Receives the Lemon Squeezy webhook the host forwards to the plugin's callback route. It changes one thing only: it
 /// records which order belongs to a checkout of this plugin. It never decides the state of a payment: that is the
-/// host's polling of <see cref="LemonSqueezyPaymentGateway.GetStatusAsync"/>, which reads the order from the API.
+/// host's polling of <see cref="LemonSqueezyPaymentGateway.GetStatusAsync(string, CancellationToken)"/>, which reads
+/// the order from the API.
 /// </summary>
 /// <remarks>
 /// Nothing is written before the delivery has passed verification: the signature must be the HMAC SHA-256 of the raw
@@ -109,7 +111,8 @@ internal sealed class LemonSqueezyWebhookEndpoint
     /// <param name="call">The callback call the host forwarded: raw body and headers.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>
-    /// A raw reply: 200 for an accepted delivery, 400 for a refused one, 503 when the order cannot be recorded now.
+    /// A raw reply: 200 for an accepted delivery, 400 for a refused one, 503 when the order cannot be
+    /// recorded now.
     /// </returns>
     public async Task<PluginReply> HandleAsync(PluginCall call, CancellationToken ct)
     {
@@ -175,7 +178,7 @@ internal sealed class LemonSqueezyWebhookEndpoint
         {
             await ApplyAsync(name, LemonSqueezyStatusWords.Order(delivery.Status), delivery.OrderNumber, orderId, ct);
         }
-        catch (LemonSqueezyStoreException)
+        catch (PluginStoreQuotaException)
         {
             // The store refuses a write only when it holds the most keys it may. A fault of the plugin's own code, or
             // any other failure of the host's store, is not caught here.
@@ -217,8 +220,8 @@ internal sealed class LemonSqueezyWebhookEndpoint
     /// <param name="orderId">The id of the order the delivery carries.</param>
     /// <param name="environment">The store, mode and currency of the configured mode.</param>
     /// <returns>
-    /// <see langword="true"/> when the delivery carries an order resource with a valid id, of the configured store, and
-    /// the flag of the configured mode.
+    /// <see langword="true"/> when the delivery carries an order resource with a valid id, of the configured
+    /// store, and the flag of the configured mode.
     /// </returns>
     private static bool IsOrderOf(
         LemonSqueezyWebhookDelivery delivery, string orderId, LemonSqueezyEnvironment environment)
@@ -236,9 +239,10 @@ internal sealed class LemonSqueezyWebhookEndpoint
     /// <param name="orderId">The order id, already checked.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>A task that completes when the store has been changed, or when nothing needed changing.</returns>
-    /// <exception cref="LemonSqueezyStoreException">The plugin store failed.</exception>
+    /// <exception cref="PluginStoreQuotaException">The plugin store is full.</exception>
     /// <exception cref="ArgumentOutOfRangeException">
-    /// <paramref name="name"/> is not an event the plugin acts on.
+    /// <paramref name="name"/>
+    /// is not an event the plugin acts on.
     /// </exception>
     private async Task ApplyAsync(
         LemonSqueezyWebhookEvent name,

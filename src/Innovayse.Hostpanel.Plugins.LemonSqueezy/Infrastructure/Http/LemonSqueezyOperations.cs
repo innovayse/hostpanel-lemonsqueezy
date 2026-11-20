@@ -14,4 +14,10 @@ internal static class LemonSqueezyOperations
 
     /// <summary>Refunding an order.</summary>
     public const string RefundOrder = "refund order";
+
+    /// <summary>Reading a store.</summary>
+    public const string GetStore = "get store";
+
+    /// <summary>Reading a variant.</summary>
+    public const string GetVariant = "get variant";
 }

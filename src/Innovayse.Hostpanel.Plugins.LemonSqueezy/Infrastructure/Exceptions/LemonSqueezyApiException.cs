@@ -1,5 +1,5 @@
 using System.Net;
-using Innovayse.Hostpanel.Plugins.LemonSqueezy.Domain;
+using Innovayse.Hostpanel.Plugins.LemonSqueezy.Application.Exceptions;
 using Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure.Exceptions.Enums;
 
 namespace Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure.Exceptions;

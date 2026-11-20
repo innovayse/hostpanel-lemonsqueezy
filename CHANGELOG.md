@@ -6,6 +6,39 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.1.0]
+
+`minHostVersion` is unchanged and the SDK pin stays at 3.7.0.
+
+### Added
+
+- Test Connection (`IPluginStatus`). The admin button reads the configured store (`GET /v1/stores/{id}`) and variant
+  (`GET /v1/variants/{id}`) with the key of the mode. A missing setting, a refused key, an outage, an unknown store or
+  variant and a store whose currency is not the `currency` setting are reported as unavailable, without the key or
+  Lemon Squeezy's text.
+- A warning before the plugin store is full. Test Connection counts the keys the plugin holds and reports the plugin as
+  degraded from 800 keys, 80 percent of the 1000 the host allows, so the limit of about one thousand paid orders is seen
+  before the first order fails. A host whose store cannot list keys says the number is not known.
+- The checkout is prefilled with the payer's e-mail address (`checkout_data.email`) when the host knows it, and with the
+  language of the instruction (`checkout_options.locale`) when Lemon Squeezy documents it. An address that cannot be one
+  is left out. The address is sent only to Lemon Squeezy and is never logged.
+- The README records the decision not to use Lemon Squeezy subscriptions, why a lost webhook is not reconciled from the
+  order list, what was not built and why, and the shutdown notice shown on the vendor's documentation.
+
+### Changed
+
+- The amount of an order is read the way the order was priced. With the tax inside the price the total must equal the
+  price of the checkout, and with tax added on top the subtotal must, so a store that adds tax no longer leaves every
+  payment pending. An order that does not say how it was priced stays pending. The refund limit still uses the total.
+- `LemonSqueezyCallException` moves from `Domain` to `Application/Exceptions`, because the application layer catches it
+  and `Application` may not reference Infrastructure. `LemonSqueezyStoreException` is removed: the plugin store's own
+  `PluginStoreQuotaException` is now caught where the webhook answers 503, with the same behaviour.
+
+### Tests
+
+- Test Connection in every outcome, the 80 percent warning, the prefill and its absence, the tax cases of an order, the
+  key count, the store and variant reads and the new request members.
+
 ## [1.0.2]
 
 A patch release; `minHostVersion` is unchanged.

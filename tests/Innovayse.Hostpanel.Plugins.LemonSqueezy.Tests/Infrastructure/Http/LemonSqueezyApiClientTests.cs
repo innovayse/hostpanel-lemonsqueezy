@@ -45,7 +45,7 @@ public sealed class LemonSqueezyApiClientTests
 
         var order = await rig.Client.GetOrderAsync("1234", CancellationToken.None);
 
-        Assert.Equal(new LemonSqueezyOrder("1234", 77, "paid", "USD", 2500, 300, true), order);
+        Assert.Equal(new LemonSqueezyOrder("1234", 77, "paid", "USD", 2500, 300, true, 2500, true), order);
     }
 
     /// <summary>
@@ -162,7 +162,7 @@ public sealed class LemonSqueezyApiClientTests
         rig.Handler.Reply(HttpMethod.Post, OrderPath + "/refund", HttpStatusCode.NotFound, notFound);
         rig.Handler.Reply(HttpMethod.Post, "/v1/checkouts", HttpStatusCode.NotFound, notFound);
         var order = new LemonSqueezyCheckoutOrder(
-            "INV-1", 100, "https://panel.example.test/r", "name", 77, 88, true, DateTimeOffset.UnixEpoch);
+            "INV-1", 100, "https://panel.example.test/r", "name", 77, 88, true, DateTimeOffset.UnixEpoch, null, null);
 
         Assert.Null(await rig.Client.GetOrderAsync("1234", CancellationToken.None));
         Assert.Null(await rig.Client.GetCheckoutAsync(LemonSqueezySamples.CheckoutId, CancellationToken.None));
@@ -484,5 +484,39 @@ public sealed class LemonSqueezyApiClientTests
         Assert.Throws<ArgumentException>(
             () => new LemonSqueezyApiClient(
                 http, " ", new RecordingLogger<LemonSqueezyApiClient>(), new PluginHttp(TimeProvider.System)));
+    }
+
+    /// <summary>A store and a variant are read from their own paths with the key, and carry the id and currency.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task GetStoreAsyncAndGetVariantAsync_TheAnswers_AreReadMemberByMember()
+    {
+        using var rig = new ApiClientRig();
+        rig.Handler.Reply(HttpMethod.Get, "/v1/stores/77", HttpStatusCode.OK, LemonSqueezySamples.Store());
+        rig.Handler.Reply(HttpMethod.Get, "/v1/variants/88", HttpStatusCode.OK, LemonSqueezySamples.Variant());
+
+        var store = await rig.Client.GetStoreAsync("77", CancellationToken.None);
+        var variant = await rig.Client.GetVariantAsync("88", CancellationToken.None);
+
+        Assert.Equal(new LemonSqueezyStore("77", "USD"), store);
+        Assert.Equal(new LemonSqueezyVariant("88"), variant);
+        Assert.All(rig.Handler.Requests, r => Assert.Equal("Bearer " + ApiClientRig.ApiKey, r.Headers["Authorization"]));
+    }
+
+    /// <summary>A store or a variant Lemon Squeezy does not know is no resource, and a wrong resource type is unreadable.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task GetStoreAsyncAndGetVariantAsync_MissingOrWrongType_IsNullOrUnreadable()
+    {
+        using var rig = new ApiClientRig();
+        rig.Handler.Reply(HttpMethod.Get, "/v1/stores/77", HttpStatusCode.NotFound, LemonSqueezySamples.Error("Not Found"));
+        rig.Handler.Reply(
+            HttpMethod.Get, "/v1/variants/88", HttpStatusCode.OK, LemonSqueezySamples.Store().Replace("stores", "orders"));
+
+        Assert.Null(await rig.Client.GetStoreAsync("77", CancellationToken.None));
+        var failure = await Assert.ThrowsAsync<LemonSqueezyApiException>(
+            () => rig.Client.GetVariantAsync("88", CancellationToken.None));
+
+        Assert.Equal("Unreadable", failure.Kind.ToString());
     }
 }

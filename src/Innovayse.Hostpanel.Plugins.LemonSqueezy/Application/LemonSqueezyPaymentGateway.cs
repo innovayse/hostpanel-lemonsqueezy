@@ -2,6 +2,7 @@ using Hostpanel.Sdk.Base;
 using Hostpanel.Sdk.Plugins.Endpoints;
 using Hostpanel.Sdk.Plugins.Enums;
 using Hostpanel.Sdk.Plugins.Http;
+using Hostpanel.Sdk.Plugins.Lifecycle;
 using Hostpanel.Sdk.Plugins.Payment;
 using Hostpanel.Sdk.Plugins.Store;
 using Innovayse.Hostpanel.Plugins.LemonSqueezy.Application.Interfaces;
@@ -19,11 +20,13 @@ namespace Innovayse.Hostpanel.Plugins.LemonSqueezy.Application;
 /// Lemon Squeezy payment gateway plugin. A payment is a Lemon Squeezy checkout for the invoice amount, which the payer
 /// completes on Lemon Squeezy's own hosted page; the checkout id is the gateway order id. The plugin also answers one
 /// webhook route, but only to record which order belongs to which checkout, because the API finds no order by checkout.
-/// Settlement is the host's polling of <see cref="GetStatusAsync"/>, which reads the order from the API and reports it
-/// paid only when its total, currency and mode check out. A paid order is refunded on request. Configured from the
+/// Settlement is the host's polling of <see cref="GetStatusAsync(string, CancellationToken)"/>, which reads the order
+/// from the API and reports it paid only when its amount, currency and mode check out. A paid order is refunded on
+/// request. The checkout is prefilled with the payer's e-mail address and language when the host knows them, and the
+/// admin's Test Connection button makes real authenticated reads (<see cref="IPluginStatus"/>). Configured from the
 /// admin Integrations page through the <c>integration:lemonsqueezy:*</c> settings.
 /// </summary>
-public sealed class LemonSqueezyPaymentGateway : PaymentGatewayBase, IPaymentPlugin, IPluginEndpoints
+public sealed class LemonSqueezyPaymentGateway : PaymentGatewayBase, IPaymentPlugin, IPluginEndpoints, IPluginStatus
 {
     /// <summary>The plugin id as declared in plugin.json.</summary>
     public const string PluginId = "lemonsqueezy";
@@ -140,7 +143,9 @@ public sealed class LemonSqueezyPaymentGateway : PaymentGatewayBase, IPaymentPlu
             environment.StoreId,
             _settings.VariantId(environment.Mode),
             LemonSqueezyModes.TestFlag(environment.Mode),
-            _time.GetUtcNow() + CheckoutLifetime);
+            _time.GetUtcNow() + CheckoutLifetime,
+            LemonSqueezyPayerEmails.Prefill(instruction.PayerEmail),
+            LemonSqueezyLocales.For(instruction.Language));
         var checkout = await CreateClient(environment.Mode).CreateCheckoutAsync(order, ct);
 
         if (checkout.Id is not { } id
@@ -260,6 +265,30 @@ public sealed class LemonSqueezyPaymentGateway : PaymentGatewayBase, IPaymentPlu
         var endpoint = new LemonSqueezyWebhookEndpoint(
             _settings.TryEnvironment(), _settings.WebhookSecret(), new LemonSqueezyWebhookReader(), _orders, Logger);
         return await endpoint.HandleAsync(call, ct);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// The check behind the admin's Test Connection button (<see cref="LemonSqueezyConnectionCheck"/>). A missing or
+    /// unusable setting is reported as unavailable and makes no call.
+    /// </remarks>
+    public async Task<PluginStatusReport> GetStatusAsync(CancellationToken ct)
+    {
+        LemonSqueezyConnectionCheck check;
+        try
+        {
+            _settings.RequireWebhookSecret();
+            var environment = _settings.ConfiguredEnvironment();
+            check = new LemonSqueezyConnectionCheck(
+                CreateClient(environment.Mode), environment, _settings.VariantId(environment.Mode), _orders);
+        }
+        catch (LemonSqueezyRejectedException ex)
+        {
+            // The message names the setting and never its value.
+            return new PluginStatusReport(PluginHealth.Unavailable, ex.Message);
+        }
+
+        return await check.CheckAsync(ct);
     }
 
     /// <summary>Builds the status of a checkout Lemon Squeezy does not know.</summary>
