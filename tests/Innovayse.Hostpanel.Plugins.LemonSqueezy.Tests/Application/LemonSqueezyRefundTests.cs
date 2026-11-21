@@ -3,6 +3,7 @@ using System.Net;
 using System.Text.Json;
 using Hostpanel.Sdk.Plugins.Payment;
 using Hostpanel.Sdk.Plugins.Store;
+using Innovayse.Hostpanel.Plugins.LemonSqueezy.Application;
 using Innovayse.Hostpanel.Plugins.LemonSqueezy.Domain;
 using Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure.Exceptions;
 using Innovayse.Hostpanel.Plugins.LemonSqueezy.Tests.Support;
