@@ -599,7 +599,7 @@ public sealed class LemonSqueezyWebhookTests
 
         Assert.Equal(2, host.Requests.Count);
         Assert.Equal(LemonSqueezySamples.CheckoutId, host.Requests[1]);
-        Assert.Equal(0, harness.Handler.Requests.Count);
+        Assert.Empty(harness.Handler.Requests);
     }
 
     /// <summary>

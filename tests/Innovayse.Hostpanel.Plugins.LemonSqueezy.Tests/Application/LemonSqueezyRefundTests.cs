@@ -847,6 +847,7 @@ public sealed class LemonSqueezyRefundTests
         Assert.Equal(0, unshown.Handler.Count(HttpMethod.Post, GatewayHarness.RefundPath));
         Assert.Equal(0, shown.Handler.Count(HttpMethod.Post, GatewayHarness.RefundPath));
         Assert.Equal(legacy, unshown.Store.Values[OrderKey]);
-        Assert.Empty(shown.Logger.Warnings.Where(w => w.Contains("no record of sending", StringComparison.Ordinal)));
+        Assert.DoesNotContain(
+            shown.Logger.Warnings, w => w.Contains("no record of sending", StringComparison.Ordinal));
     }
 }
