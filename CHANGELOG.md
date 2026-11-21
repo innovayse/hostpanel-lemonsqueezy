@@ -6,6 +6,53 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.3.0]
+
+`minHostVersion` stays 0.8.0, the SDK pin stays 3.11.0 and the manifest capabilities are unchanged.
+
+### Added
+
+- A refund goes straight to the order the host holds. When the refund instruction carries the transaction id, which is
+  the order id this plugin reported as paid, the plugin reads that order (`GET /v1/orders/{id}`) and refunds it, without
+  reading the checkout for it and without the record the webhook wrote (the checkout is read only to find a journal
+  an earlier release may have left). Every check stays: the order must be of the
+  configured store and mode, paid, in the configured currency and with readable amounts. Lemon Squeezy does not
+  document custom data on an order, so the order cannot be tied back to the checkout there; the host's stored id is
+  what ties them. A payment the host holds no order id for is found through the checkout and the webhook record, as
+  before.
+- When the host offers `IPluginHostPaymentApi`, a webhook for a newly recorded order asks the host to read that payment
+  now (`RequestOrderReadAsync`). The webhook still settles nothing. A host that does not offer it, or ignores the
+  request, settles the payment by polling as before.
+- The checkout is prefilled with the payer's name (`checkout_data.name`) when the host knows it. A name that cannot be
+  one is left out, and the name is never logged.
+
+### Changed
+
+- Every key the plugin writes now expires. The order record and the refund journal live 30 days, the longest time the
+  host keeps a value. When a payment is created the plugin also remembers its checkout for two days, so the webhook can
+  name the checkout to the host. The host's limit of 1000 keys therefore bounds the payment attempts of the last two
+  days plus the paid orders and refunds of the last 30 days, no longer the orders of all time.
+- The refund journal is kept under the order id (`lsq:refund:{orderId}`) and not in the record of the payment attempt.
+  A refund that an earlier release left in flight, with its journal inside the old order record, is still honoured:
+  the journal is read from there too, so the refund is not sent a second time (the checkout is read to find that
+  record). When that record cannot be looked for because the checkout is unknown or cannot be trusted, the refund is refused as unclear
+  and not sent: only a confirmed absence of a journal lets a refund go.
+- The plugin needs the advanced plugin store of the host (0.8.0 and later) and refuses to start on a host that only has
+  the plain one, instead of falling back to keys that never expire.
+- Test Connection counts the checkout hints and the refund journals as well, and its warning describes the new use of
+  keys.
+
+### Not done
+
+- The billing country and the tax number are not sent to the checkout. Lemon Squeezy documents both fields but does not
+  say that a country may be sent without a postal code, and a tax number can change the tax of the order, which would
+  leave the payment pending in a store that includes tax in the price.
+
+### Tests
+
+- Refund by order id, the journal by order and its expiry, the checkout hint, the request to the host and every case
+  where it is not made, the name prefill, and the refusal of a store without expiry.
+
 ## [1.2.0]
 
 ### Changed

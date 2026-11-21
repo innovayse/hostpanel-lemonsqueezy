@@ -40,7 +40,8 @@ internal static class LemonSqueezyRequests
                     new LemonSqueezyCheckoutOptionsWire(Discount: false, Locale: order.Locale),
                     new LemonSqueezyCustomDataWire(
                         new Dictionary<string, string> { [LemonSqueezyOrderLink.CustomDataKey] = order.OrderNumber },
-                        order.PayerEmail),
+                        order.PayerEmail,
+                        order.PayerName),
                     order.ExpiresAt.UtcDateTime.ToString(ExpiryFormat, CultureInfo.InvariantCulture),
                     order.TestMode),
                 new LemonSqueezyCheckoutRelationshipsWire(

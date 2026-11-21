@@ -22,9 +22,9 @@ namespace Innovayse.Hostpanel.Plugins.LemonSqueezy.Application;
 /// webhook route, but only to record which order belongs to which checkout, because the API finds no order by checkout.
 /// Settlement is the host's polling of <see cref="GetStatusAsync(string, CancellationToken)"/>, which reads the order
 /// from the API and reports it paid only when its amount, currency and mode check out. A paid order is refunded on
-/// request. The checkout is prefilled with the payer's e-mail address and language when the host knows them, and the
-/// admin's Test Connection button makes real authenticated reads (<see cref="IPluginStatus"/>). Configured from the
-/// admin Integrations page through the <c>integration:lemonsqueezy:*</c> settings.
+/// request. The checkout is prefilled with the payer's e-mail address, name and language when the host knows them, and
+/// the admin's Test Connection button makes real authenticated reads (<see cref="IPluginStatus"/>). Configured from
+/// the admin Integrations page through the <c>integration:lemonsqueezy:*</c> settings.
 /// </summary>
 public sealed class LemonSqueezyPaymentGateway : PaymentGatewayBase, IPaymentPlugin, IPluginEndpoints, IPluginStatus
 {
@@ -145,7 +145,8 @@ public sealed class LemonSqueezyPaymentGateway : PaymentGatewayBase, IPaymentPlu
             LemonSqueezyModes.TestFlag(environment.Mode),
             _time.GetUtcNow() + CheckoutLifetime,
             LemonSqueezyPayerEmails.Prefill(instruction.PayerEmail),
-            LemonSqueezyLocales.For(instruction.Language));
+            LemonSqueezyLocales.For(instruction.Language),
+            LemonSqueezyPayerNames.Prefill(instruction.PayerName));
         var checkout = await CreateClient(environment.Mode).CreateCheckoutAsync(order, ct);
 
         if (checkout.Id is not { } id
@@ -165,6 +166,7 @@ public sealed class LemonSqueezyPaymentGateway : PaymentGatewayBase, IPaymentPlu
             throw new LemonSqueezyRejectedException(LemonSqueezyRejection.ForeignCheckoutPage);
         }
 
+        await RememberCheckoutAsync(order.OrderNumber, id, ct);
         return new PaymentSession(id, checkout.Url);
     }
 
@@ -277,6 +279,29 @@ public sealed class LemonSqueezyPaymentGateway : PaymentGatewayBase, IPaymentPlu
         }
 
         return await check.CheckAsync(ct);
+    }
+
+    /// <summary>
+    /// Remembers which checkout the payment was created with, so the webhook of its order can ask the host to read the
+    /// payment now. It is a hint and nothing depends on it: when the store is full the payment is still handed to the
+    /// payer, a warning is logged, and the host's polling settles it.
+    /// </summary>
+    /// <param name="orderNumber">The host's order number.</param>
+    /// <param name="checkoutId">The id of the checkout that was created.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>A task that completes when the hint is written or the store refused it.</returns>
+    private async Task RememberCheckoutAsync(string orderNumber, string checkoutId, CancellationToken ct)
+    {
+        try
+        {
+            await _orders.RememberCheckoutAsync(orderNumber, checkoutId, ct);
+        }
+        catch (PluginStoreQuotaException)
+        {
+            Logger.LogWarning(
+                "The plugin store is full, so the checkout of a new payment could not be remembered; the payment is "
+                + "settled by the host's polling instead of by the webhook");
+        }
     }
 
     /// <summary>Builds the status of a checkout Lemon Squeezy does not know.</summary>

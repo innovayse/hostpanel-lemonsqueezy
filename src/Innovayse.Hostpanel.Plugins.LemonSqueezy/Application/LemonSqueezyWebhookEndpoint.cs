@@ -3,6 +3,7 @@ using System.Net.Mime;
 using System.Text;
 using Hostpanel.Sdk.Plugins.Endpoints;
 using Hostpanel.Sdk.Plugins.Enums;
+using Hostpanel.Sdk.Plugins.Host;
 using Hostpanel.Sdk.Plugins.Store;
 using Innovayse.Hostpanel.Plugins.LemonSqueezy.Application.Interfaces;
 using Innovayse.Hostpanel.Plugins.LemonSqueezy.Domain;
@@ -14,8 +15,10 @@ namespace Innovayse.Hostpanel.Plugins.LemonSqueezy.Application;
 /// <summary>
 /// Receives the Lemon Squeezy webhook the host forwards to the plugin's callback route. It changes one thing only: it
 /// records which order belongs to a checkout of this plugin. It never decides the state of a payment: that is the
-/// host's polling of <see cref="LemonSqueezyPaymentGateway.GetStatusAsync(string, CancellationToken)"/>, which reads
-/// the order from the API.
+/// host's read of <see cref="LemonSqueezyPaymentGateway.GetStatusAsync(string, CancellationToken)"/>, which reads the
+/// order from the API. When the host offers <see cref="IPluginHostPaymentApi"/>, a newly recorded order also asks the
+/// host to do that read now (<see cref="IPluginHostPaymentApi.RequestOrderReadAsync"/>); the host may ignore the
+/// request, and its polling settles the payment either way.
 /// </summary>
 /// <remarks>
 /// Nothing is written before the delivery has passed verification: the signature must be the HMAC SHA-256 of the raw
@@ -174,9 +177,11 @@ internal sealed class LemonSqueezyWebhookEndpoint
             return Text(HttpStatusCode.OK, Acknowledged);
         }
 
+        bool recordedNewOrder;
         try
         {
-            await ApplyAsync(name, LemonSqueezyStatusWords.Order(delivery.Status), delivery.OrderNumber, orderId, ct);
+            recordedNewOrder = await ApplyAsync(
+                name, LemonSqueezyStatusWords.Order(delivery.Status), delivery.OrderNumber, orderId, ct);
         }
         catch (PluginStoreQuotaException)
         {
@@ -186,7 +191,34 @@ internal sealed class LemonSqueezyWebhookEndpoint
             return Text(HttpStatusCode.ServiceUnavailable, StoreUnavailable);
         }
 
+        if (recordedNewOrder && call.Host is IPluginHostPaymentApi payments)
+        {
+            await RequestReadAsync(payments, delivery.OrderNumber, ct);
+        }
+
         return Text(HttpStatusCode.OK, Acknowledged);
+    }
+
+    /// <summary>
+    /// Asks the host to read the payment of a newly recorded order now, instead of at its next poll. The delivery is a
+    /// hint and never proof: nothing is marked paid here, the host calls the plugin's status read and records what it
+    /// answers. A payment whose checkout is no longer remembered is left to the host's polling.
+    /// </summary>
+    /// <param name="payments">The host's payment API of the call.</param>
+    /// <param name="orderNumber">The host's order number, already checked.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>A task that completes when the host has taken the request, or when there was nothing to ask.</returns>
+    private async Task RequestReadAsync(IPluginHostPaymentApi payments, string orderNumber, CancellationToken ct)
+    {
+        if (await _orders.FindCheckoutAsync(orderNumber, ct) is not { } checkoutId)
+        {
+            _logger.LogInformation(
+                "A Lemon Squeezy order was recorded for a payment whose checkout is no longer remembered, so the host "
+                + "is not asked to read it and its polling settles it");
+            return;
+        }
+
+        await payments.RequestOrderReadAsync(checkoutId, ct);
     }
 
     /// <summary>Builds a plain text answer.</summary>
@@ -238,13 +270,17 @@ internal sealed class LemonSqueezyWebhookEndpoint
     /// <param name="orderNumber">The host's order number, already checked.</param>
     /// <param name="orderId">The order id, already checked.</param>
     /// <param name="ct">Cancellation token.</param>
-    /// <returns>A task that completes when the store has been changed, or when nothing needed changing.</returns>
+    /// <returns>
+    /// <see langword="true"/> when the delivery of a created order recorded an order that was not recorded before, so
+    /// the host should read the payment; <see langword="false"/> for a replay, a refund notice and an order that was
+    /// not worth a key.
+    /// </returns>
     /// <exception cref="PluginStoreQuotaException">The plugin store is full.</exception>
     /// <exception cref="ArgumentOutOfRangeException">
     /// <paramref name="name"/>
     /// is not an event the plugin acts on.
     /// </exception>
-    private async Task ApplyAsync(
+    private async Task<bool> ApplyAsync(
         LemonSqueezyWebhookEvent name,
         LemonSqueezyOrderStatus status,
         string orderNumber,
@@ -254,14 +290,14 @@ internal sealed class LemonSqueezyWebhookEndpoint
         if (status is LemonSqueezyOrderStatus.Failed or LemonSqueezyOrderStatus.Fraudulent)
         {
             // An order that failed is never paid or refunded from here; nothing is worth a key.
-            return;
+            return false;
         }
 
         switch (name)
         {
             case LemonSqueezyWebhookEvent.OrderCreated:
-                if (await _orders.RecordAsync(orderNumber, orderId, true, ct)
-                    == LemonSqueezyRecordOutcome.Replaced)
+                var outcome = await _orders.RecordAsync(orderNumber, orderId, true, ct);
+                if (outcome == LemonSqueezyRecordOutcome.Replaced)
                 {
                     // A later order replaces an earlier one of the same checkout, which may be one that failed.
                     _logger.LogInformation(
@@ -270,12 +306,12 @@ internal sealed class LemonSqueezyWebhookEndpoint
                         orderId);
                 }
 
-                return;
+                return outcome is LemonSqueezyRecordOutcome.Recorded or LemonSqueezyRecordOutcome.Replaced;
             case LemonSqueezyWebhookEvent.OrderRefunded:
                 // A refund notice only fills a gap; it never replaces the order a checkout already names, and a full
                 // refund does not remove it, because the host may retry the last refund.
                 await _orders.RecordAsync(orderNumber, orderId, false, ct);
-                return;
+                return false;
             case LemonSqueezyWebhookEvent.Unknown:
             default:
                 throw new ArgumentOutOfRangeException(nameof(name), name, "Not an event the plugin acts on.");

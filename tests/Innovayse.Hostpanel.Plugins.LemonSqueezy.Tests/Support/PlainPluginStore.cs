@@ -4,7 +4,7 @@ namespace Innovayse.Hostpanel.Plugins.LemonSqueezy.Tests.Support;
 
 /// <summary>
 /// The store of a host that offers no expiry and no conditional write: it shows only the plain
-/// <see cref="IPluginStore"/> of the store it wraps, so a test can see the fallback path of the plugin.
+/// <see cref="IPluginStore"/> of the store it wraps, so a test can see how the plugin refuses an older host.
 /// </summary>
 internal sealed class PlainPluginStore : IPluginStore
 {

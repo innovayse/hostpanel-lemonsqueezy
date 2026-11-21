@@ -192,19 +192,15 @@ public sealed class LemonSqueezyConnectionStatusTests
         Assert.Contains("800 of the 1000 keys", degraded.Detail, StringComparison.Ordinal);
     }
 
-    /// <summary>A host whose store cannot list keys is healthy but says the number of orders kept is not known.</summary>
-    /// <returns>A task that completes when the assertions have run.</returns>
+    /// <summary>
+    /// A host whose store cannot expire values is older than the plugin's minimum, so the plugin refuses to start
+    /// instead of reporting a connection it cannot keep within the host's cap.
+    /// </summary>
     [Fact]
-    public async Task GetStatusAsync_AHostThatCannotListKeys_SaysTheNumberIsNotKnown()
+    public void Constructor_AHostWithoutTheAdvancedStore_RefusesToStart()
     {
-        using var harness = new GatewayHarness(store: new PlainPluginStore(new FakePluginStore()));
-        harness.Handler.Reply(HttpMethod.Get, StorePath, HttpStatusCode.OK, LemonSqueezySamples.Store());
-        harness.Handler.Reply(HttpMethod.Get, VariantPath, HttpStatusCode.OK, LemonSqueezySamples.Variant());
-
-        var report = await ReportAsync(harness);
-
-        Assert.Equal(PluginHealth.Healthy, report.Health);
-        Assert.Contains("not known", report.Detail, StringComparison.Ordinal);
+        Assert.Throws<InvalidOperationException>(
+            () => new GatewayHarness(store: new PlainPluginStore(new FakePluginStore())));
     }
 
     /// <summary>The live mode reads the store and the variant of live mode with the live key.</summary>

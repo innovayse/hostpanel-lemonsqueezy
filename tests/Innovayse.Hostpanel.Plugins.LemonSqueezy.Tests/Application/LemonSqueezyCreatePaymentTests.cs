@@ -29,6 +29,7 @@ public sealed class LemonSqueezyCreatePaymentTests
     /// <param name="payerEmail">The payer's e-mail address the host knows, or <see langword="null"/> for none.</param>
     /// <param name="language">The language of the payment page the host asks for, or <see langword="null"/>.</param>
     /// <param name="description">The invoice text.</param>
+    /// <param name="payerName">The payer's name the host knows, or <see langword="null"/> for none.</param>
     /// <returns>The instruction.</returns>
     internal static PaymentInstruction Instruction(
         string orderNumber = LemonSqueezySamples.OrderNumber,
@@ -36,10 +37,14 @@ public sealed class LemonSqueezyCreatePaymentTests
         string returnUrl = ReturnUrl,
         string? description = "Hosting, one month",
         string? payerEmail = null,
-        string? language = "en")
+        string? language = "en",
+        string? payerName = null)
     {
         return new PaymentInstruction(
-            orderNumber, amountMinor, returnUrl, description, language, PayerEmail: payerEmail);
+            orderNumber, amountMinor, returnUrl, description, language, PayerEmail: payerEmail)
+        {
+            PayerName = payerName,
+        };
     }
 
     /// <summary>Sets up the answer of the create call.</summary>
@@ -445,5 +450,80 @@ public sealed class LemonSqueezyCreatePaymentTests
         var attributes = body.RootElement.GetProperty("data").GetProperty("attributes");
         Assert.False(attributes.GetProperty("checkout_data").TryGetProperty("email", out _));
         Assert.False(attributes.GetProperty("checkout_options").TryGetProperty("locale", out _));
+    }
+
+    /// <summary>The payer's name prefills the checkout and reaches no log line; an unusable one is left out.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task CreatePaymentAsync_ANameAndAnUnusableName_PrefillOnlyTheUsableOne()
+    {
+        using var named = new GatewayHarness();
+        Answer(named);
+        using var unnamed = new GatewayHarness();
+        Answer(unnamed);
+
+        await named.Gateway.CreatePaymentAsync(Instruction(payerName: " Anna Petrosyan "), CancellationToken.None);
+        await unnamed.Gateway.CreatePaymentAsync(Instruction(payerName: "Anna\nPetrosyan"), CancellationToken.None);
+
+        using var body = SentBody(named);
+        var data = body.RootElement.GetProperty("data").GetProperty("attributes").GetProperty("checkout_data");
+        Assert.Equal("Anna Petrosyan", data.GetProperty("name").GetString());
+        Assert.DoesNotContain(
+            named.Logger.Entries, entry => entry.Message.Contains("Anna", StringComparison.Ordinal));
+        using var other = SentBody(unnamed);
+        var otherData = other.RootElement.GetProperty("data").GetProperty("attributes").GetProperty("checkout_data");
+        Assert.False(otherData.TryGetProperty("name", out _));
+    }
+
+    /// <summary>
+    /// The checkout of a created payment is remembered under the order number for two days, so the webhook can ask
+    /// the host to read the payment.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task CreatePaymentAsync_AGoodCheckout_IsRememberedForTwoDays()
+    {
+        using var harness = new GatewayHarness();
+        Answer(harness);
+        var key = LemonSqueezyOrderLink.CheckoutKey(LemonSqueezySamples.OrderNumber);
+
+        await harness.Gateway.CreatePaymentAsync(Instruction(), CancellationToken.None);
+
+        Assert.Equal(LemonSqueezySamples.CheckoutId, harness.Store.Values[key]);
+        Assert.Equal(TimeSpan.FromDays(2), harness.Store.Lifetimes[key]);
+        Assert.Single(harness.Store.Values);
+    }
+
+    /// <summary>A checkout that is not usable is never remembered.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task CreatePaymentAsync_ACheckoutThatIsNotUsable_IsNotRemembered()
+    {
+        using var harness = new GatewayHarness();
+        Answer(harness, LemonSqueezySamples.Checkout(storeId: "99"));
+
+        await Assert.ThrowsAsync<LemonSqueezyRejectedException>(
+            () => harness.Gateway.CreatePaymentAsync(Instruction(), CancellationToken.None));
+
+        Assert.Empty(harness.Store.Values);
+    }
+
+    /// <summary>
+    /// A full store never refuses a payment: the hint is optional, so the payer is still sent to the checkout and a
+    /// warning is logged.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task CreatePaymentAsync_AFullStore_StillHandsOverTheCheckout()
+    {
+        using var harness = new GatewayHarness();
+        Answer(harness);
+        harness.Store.FailWrites = true;
+
+        var session = await harness.Gateway.CreatePaymentAsync(Instruction(), CancellationToken.None);
+
+        Assert.Equal(LemonSqueezySamples.CheckoutId, session.GatewayOrderId);
+        Assert.Empty(harness.Store.Values);
+        Assert.Contains("store is full", Assert.Single(harness.Logger.Warnings), StringComparison.Ordinal);
     }
 }

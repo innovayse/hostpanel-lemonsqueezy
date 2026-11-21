@@ -162,7 +162,8 @@ public sealed class LemonSqueezyApiClientTests
         rig.Handler.Reply(HttpMethod.Post, OrderPath + "/refund", HttpStatusCode.NotFound, notFound);
         rig.Handler.Reply(HttpMethod.Post, "/v1/checkouts", HttpStatusCode.NotFound, notFound);
         var order = new LemonSqueezyCheckoutOrder(
-            "INV-1", 100, "https://panel.example.test/r", "name", 77, 88, true, DateTimeOffset.UnixEpoch, null, null);
+            "INV-1", 100, "https://panel.example.test/r", "name", 77, 88, true, DateTimeOffset.UnixEpoch, null, null,
+            null);
 
         Assert.Null(await rig.Client.GetOrderAsync("1234", CancellationToken.None));
         Assert.Null(await rig.Client.GetCheckoutAsync(LemonSqueezySamples.CheckoutId, CancellationToken.None));

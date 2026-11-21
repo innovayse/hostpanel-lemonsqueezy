@@ -17,6 +17,10 @@ namespace Innovayse.Hostpanel.Plugins.LemonSqueezy.Domain;
 /// The language of the checkout page, a code Lemon Squeezy documents (<see cref="LemonSqueezyLocales"/>), or
 /// <see langword="null"/> for the store's own language.
 /// </param>
+/// <param name="PayerName">
+/// The payer's name that prefills the checkout, already checked by <see cref="LemonSqueezyPayerNames"/>, or
+/// <see langword="null"/> to leave it for the payer to type. Personal data: never logged.
+/// </param>
 internal sealed record LemonSqueezyCheckoutOrder(
     string OrderNumber,
     long AmountMinor,
@@ -27,4 +31,5 @@ internal sealed record LemonSqueezyCheckoutOrder(
     bool TestMode,
     DateTimeOffset ExpiresAt,
     string? PayerEmail,
-    string? Locale);
+    string? Locale,
+    string? PayerName);

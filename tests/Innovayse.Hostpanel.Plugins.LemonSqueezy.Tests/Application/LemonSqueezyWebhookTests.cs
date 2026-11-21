@@ -2,6 +2,7 @@ using System.Net;
 using System.Text;
 using Hostpanel.Sdk.Plugins.Endpoints;
 using Hostpanel.Sdk.Plugins.Enums;
+using Hostpanel.Sdk.Plugins.Store;
 using Innovayse.Hostpanel.Plugins.LemonSqueezy.Application;
 using Innovayse.Hostpanel.Plugins.LemonSqueezy.Domain;
 using Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure.Configuration;
@@ -346,12 +347,13 @@ public sealed class LemonSqueezyWebhookTests
 
         Assert.Equal(LemonSqueezySamples.OrderId, filled);
         Assert.Equal("5678", harness.Store.Values[OrderKey]);
-        Assert.Empty(harness.Store.Lifetimes);
+        Assert.Equal(PluginStoreLimits.MaxTimeToLive, harness.Store.Lifetimes[OrderKey]);
     }
 
     /// <summary>
     /// A full refund keeps the record of the order, because the host may retry the last refund after its answer was
-    /// lost and must still find the order, and never lets it expire; a notice for another order never replaces it.
+    /// lost and must still find the order, and keeps it for the longest time the store keeps a value; a notice for
+    /// another order never replaces it.
     /// </summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]
@@ -368,7 +370,7 @@ public sealed class LemonSqueezyWebhookTests
 
         Assert.Equal((int)HttpStatusCode.OK, reply.Status);
         Assert.Equal(LemonSqueezySamples.OrderId, harness.Store.Values[OrderKey]);
-        Assert.Empty(harness.Store.Lifetimes);
+        Assert.Equal(PluginStoreLimits.MaxTimeToLive, harness.Store.Lifetimes[OrderKey]);
         Assert.DoesNotContain(harness.Store.Operations, op => op.StartsWith("remove", StringComparison.Ordinal));
     }
 
@@ -565,5 +567,118 @@ public sealed class LemonSqueezyWebhookTests
 
         await Assert.ThrowsAsync<ArgumentNullException>(
             () => harness.Gateway.HandleAsync(null!, CancellationToken.None));
+    }
+
+    /// <summary>
+    /// A newly recorded order asks the host to read the payment of the checkout the payment was created with, once: a
+    /// replay of the same delivery asks nothing, and a later order of the same checkout asks again.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task HandleAsync_ANewOrder_AsksTheHostToReadThePaymentOnce()
+    {
+        using var harness = new GatewayHarness();
+        var host = new RecordingPaymentHost();
+        await harness.Store.SetAsync(
+            LemonSqueezyOrderLink.CheckoutKey(LemonSqueezySamples.OrderNumber),
+            LemonSqueezySamples.CheckoutId,
+            CancellationToken.None);
+        var created = LemonSqueezySamples.Webhook();
+
+        var first = await harness.Gateway.HandleAsync(
+            LemonSqueezySamples.SignedDelivery(created, host), CancellationToken.None);
+        var replay = await harness.Gateway.HandleAsync(
+            LemonSqueezySamples.SignedDelivery(created, host), CancellationToken.None);
+
+        Assert.Equal((int)HttpStatusCode.OK, first.Status);
+        Assert.Equal((int)HttpStatusCode.OK, replay.Status);
+        Assert.Equal(new[] { LemonSqueezySamples.CheckoutId }, host.Requests.ToArray());
+
+        var later = LemonSqueezySamples.Webhook(id: "\"5678\"");
+        await harness.Gateway.HandleAsync(LemonSqueezySamples.SignedDelivery(later, host), CancellationToken.None);
+
+        Assert.Equal(2, host.Requests.Count);
+        Assert.Equal(LemonSqueezySamples.CheckoutId, host.Requests[1]);
+        Assert.Empty(harness.Handler.Requests);
+    }
+
+    /// <summary>
+    /// An order whose checkout is no longer remembered is recorded and acknowledged, and the host is not asked: its
+    /// polling settles the payment.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task HandleAsync_AnOrderWhoseCheckoutIsNoLongerRemembered_IsRecordedAndAsksNothing()
+    {
+        using var harness = new GatewayHarness();
+        var host = new RecordingPaymentHost();
+
+        var reply = await harness.Gateway.HandleAsync(
+            LemonSqueezySamples.SignedDelivery(LemonSqueezySamples.Webhook(), host), CancellationToken.None);
+
+        Assert.Equal((int)HttpStatusCode.OK, reply.Status);
+        Assert.Equal(LemonSqueezySamples.OrderId, harness.Store.Values[OrderKey]);
+        Assert.Empty(host.Requests);
+        Assert.Contains(
+            harness.Logger.Entries,
+            e => e.Level == LogLevel.Information
+                && e.Message.Contains("no longer remembered", StringComparison.Ordinal));
+    }
+
+    /// <summary>A refund notice, a failed order and a refused delivery never ask the host to read anything.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task HandleAsync_ARefundNoticeAFailedOrderAndARefusedDelivery_AskNothing()
+    {
+        using var harness = new GatewayHarness();
+        var host = new RecordingPaymentHost();
+        await harness.Store.SetAsync(
+            LemonSqueezyOrderLink.CheckoutKey(LemonSqueezySamples.OrderNumber),
+            LemonSqueezySamples.CheckoutId,
+            CancellationToken.None);
+        var refund = LemonSqueezySamples.Webhook(eventName: "\"order_refunded\"", status: "\"partial_refund\"");
+        var failed = LemonSqueezySamples.Webhook(status: "\"failed\"");
+
+        await harness.Gateway.HandleAsync(LemonSqueezySamples.SignedDelivery(refund, host), CancellationToken.None);
+        await harness.Gateway.HandleAsync(LemonSqueezySamples.SignedDelivery(failed, host), CancellationToken.None);
+        await harness.Gateway.HandleAsync(
+            LemonSqueezySamples.Delivery(LemonSqueezySamples.Webhook(), null, host: host), CancellationToken.None);
+
+        Assert.Empty(host.Requests);
+    }
+
+    /// <summary>A host without the payment API still gets its delivery acknowledged and the order recorded.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task HandleAsync_AHostWithoutThePaymentApi_StillRecordsAndAcknowledges()
+    {
+        using var harness = new GatewayHarness();
+        await harness.Store.SetAsync(
+            LemonSqueezyOrderLink.CheckoutKey(LemonSqueezySamples.OrderNumber),
+            LemonSqueezySamples.CheckoutId,
+            CancellationToken.None);
+
+        var reply = await DeliverAsync(harness, LemonSqueezySamples.Webhook());
+
+        Assert.Equal((int)HttpStatusCode.OK, reply.Status);
+        Assert.Equal(LemonSqueezySamples.OrderId, harness.Store.Values[OrderKey]);
+    }
+
+    /// <summary>
+    /// A store that is full answers 503 and does not ask the host anything, because nothing was recorded.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task HandleAsync_AStoreThatRefusesTheWrite_AsksTheHostNothing()
+    {
+        using var harness = new GatewayHarness();
+        var host = new RecordingPaymentHost();
+        harness.Store.FailWrites = true;
+
+        var reply = await harness.Gateway.HandleAsync(
+            LemonSqueezySamples.SignedDelivery(LemonSqueezySamples.Webhook(), host), CancellationToken.None);
+
+        Assert.Equal((int)HttpStatusCode.ServiceUnavailable, reply.Status);
+        Assert.Empty(host.Requests);
     }
 }

@@ -3,6 +3,7 @@ using System.Net;
 using System.Text.Json;
 using Hostpanel.Sdk.Plugins.Payment;
 using Hostpanel.Sdk.Plugins.Store;
+using Innovayse.Hostpanel.Plugins.LemonSqueezy.Application;
 using Innovayse.Hostpanel.Plugins.LemonSqueezy.Domain;
 using Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure.Exceptions;
 using Innovayse.Hostpanel.Plugins.LemonSqueezy.Tests.Support;
@@ -19,19 +20,27 @@ public sealed class LemonSqueezyRefundTests
     /// <summary>The store key the webhook records the sample order under.</summary>
     private static readonly string OrderKey = LemonSqueezyOrderLink.StoreKey(LemonSqueezySamples.OrderNumber);
 
+    /// <summary>The store key of the journal of the sample order's refund.</summary>
+    private static readonly string JournalKey = LemonSqueezyRefundJournals.Key(LemonSqueezySamples.OrderId);
+
     /// <summary>Builds the instruction of a refund of the sample payment.</summary>
     /// <param name="amountMinor">The amount to refund in cents.</param>
     /// <param name="alreadyRefundedMinor">What the host has refunded already.</param>
     /// <param name="refundId">The host refund id.</param>
     /// <param name="gatewayOrderId">The gateway order id, the checkout id.</param>
+    /// <param name="transactionId">The order id the host recorded when it settled the payment, or null.</param>
     /// <returns>The instruction.</returns>
     private static RefundInstruction Instruction(
         long amountMinor = 500,
         long alreadyRefundedMinor = 0,
         string refundId = "refund-0001",
-        string gatewayOrderId = LemonSqueezySamples.CheckoutId)
+        string gatewayOrderId = LemonSqueezySamples.CheckoutId,
+        string? transactionId = null)
     {
-        return new RefundInstruction(gatewayOrderId, amountMinor, refundId, alreadyRefundedMinor);
+        return new RefundInstruction(gatewayOrderId, amountMinor, refundId, alreadyRefundedMinor)
+        {
+            TransactionId = transactionId,
+        };
     }
 
     /// <summary>Sets up a harness whose Lemon Squeezy answers a checkout, an order and a refund.</summary>
@@ -74,7 +83,8 @@ public sealed class LemonSqueezyRefundTests
 
         if (recorded)
         {
-            await harness.Store.SetAsync(OrderKey, LemonSqueezySamples.OrderId, CancellationToken.None);
+            await harness.Store.SetAsync(
+                OrderKey, LemonSqueezySamples.OrderId, LemonSqueezyOrderStore.OrderRetention, CancellationToken.None);
         }
 
         return harness;
@@ -234,7 +244,7 @@ public sealed class LemonSqueezyRefundTests
         GatewayHarness? current = null;
         using var harness = await PreparedAsync(refundInterruption: async ct =>
         {
-            journalBeforeTheRequest = current!.Store.Values[OrderKey].StartsWith("1234;", StringComparison.Ordinal);
+            journalBeforeTheRequest = current!.Store.Values.ContainsKey(JournalKey);
             await FakeInterruptions.Transport(ct);
         });
         current = harness;
@@ -267,42 +277,157 @@ public sealed class LemonSqueezyRefundTests
             HttpMethod.Post, GatewayHarness.RefundPath, HttpStatusCode.OK, LemonSqueezySamples.Order(refunded: "500"));
         await Assert.ThrowsAsync<LemonSqueezyApiException>(
             () => harness.Gateway.RefundAsync(Instruction(), CancellationToken.None));
-        var cleared = harness.Store.Values[OrderKey];
+        var cleared = !harness.Store.Values.ContainsKey(JournalKey);
 
         var reference = await harness.Gateway.RefundAsync(Instruction(), CancellationToken.None);
 
-        Assert.Equal(LemonSqueezySamples.OrderId, cleared);
+        Assert.True(cleared);
         Assert.Equal("lsq-refund-1234-500", reference);
         Assert.Equal(2, harness.Handler.Count(HttpMethod.Post, GatewayHarness.RefundPath));
     }
 
     /// <summary>
-    /// A refund, a part refund or one that brings the refunded total up to the total of the order, never makes its
-    /// record expire, because the retry of the last refund may come at any time.
+    /// A refund, a part refund or one that brings the refunded total up to the total of the order writes its journal
+    /// with a time to live of thirty days and leaves the record of the order as the webhook wrote it.
     /// </summary>
     /// <param name="amountMinor">The amount refunded, in cents.</param>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Theory]
     [InlineData(2500)]
     [InlineData(500)]
-    public async Task RefundAsync_TheRecordOfAnOrder_NeverExpires(long amountMinor)
+    public async Task RefundAsync_TheJournal_IsKeptForThirtyDaysAndTheRecordIsLeftAlone(long amountMinor)
     {
         using var harness = await PreparedAsync(
             refund: LemonSqueezySamples.Order(refunded: amountMinor.ToString(CultureInfo.InvariantCulture)));
 
+        var seeded = harness.Store.Operations.Count;
+
         await harness.Gateway.RefundAsync(Instruction(amountMinor), CancellationToken.None);
 
-        Assert.Empty(harness.Store.Lifetimes);
-        Assert.StartsWith(LemonSqueezySamples.OrderId + ";", harness.Store.Values[OrderKey], StringComparison.Ordinal);
+        Assert.Equal(PluginStoreLimits.MaxTimeToLive, harness.Store.Lifetimes[JournalKey]);
+        Assert.Equal(LemonSqueezySamples.OrderId, harness.Store.Values[OrderKey]);
+        Assert.Equal(LemonSqueezyOrderStore.OrderRetention, harness.Store.Lifetimes[OrderKey]);
+        Assert.DoesNotContain(
+            harness.Store.Operations.Skip(seeded), operation => operation.EndsWith(OrderKey, StringComparison.Ordinal));
     }
 
     /// <summary>
-    /// The retry of the last refund that comes after the longest time the host's store keeps a value is still answered
-    /// from the record of the order with the same reference, and sends nothing.
+    /// A refund whose instruction names the order goes straight to that order and needs no record of the webhook; the
+    /// checkout is read only to find a journal an earlier release may have left, and the amount is sent once.
     /// </summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]
-    public async Task RefundAsync_ARetryAfterTheLongestTimeToLive_AnswersTheSameReferenceAndSendsNothing()
+    public async Task RefundAsync_AnInstructionThatNamesTheOrder_NeedsNoRecord()
+    {
+        using var harness = await PreparedAsync(recorded: false);
+
+        var reference = await harness.Gateway.RefundAsync(
+            Instruction(transactionId: LemonSqueezySamples.OrderId), CancellationToken.None);
+
+        Assert.Equal("lsq-refund-1234-500", reference);
+        Assert.Equal(
+            new[]
+            {
+                "GET " + GatewayHarness.OrderPath,
+                "GET " + GatewayHarness.CheckoutPath,
+                "POST " + GatewayHarness.RefundPath,
+            },
+            harness.Handler.Requests.Select(r => r.Method + " " + r.Path).ToArray());
+        Assert.False(harness.Store.Values.ContainsKey(OrderKey));
+        Assert.Contains(JournalKey, harness.Store.Values.Keys);
+    }
+
+    /// <summary>
+    /// The order the instruction names is still checked: an order that is not paid, or that belongs to another store,
+    /// is never refunded.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task RefundAsync_AnInstructionThatNamesAnOrderThatMayNotBeRefunded_SendsNothing()
+    {
+        using var unpaid = await PreparedAsync(
+            order: LemonSqueezySamples.Order(status: "\"pending\""), recorded: false);
+        using var elsewhere = await PreparedAsync(order: LemonSqueezySamples.Order(storeId: "99"), recorded: false);
+
+        var first = await Assert.ThrowsAsync<LemonSqueezyRejectedException>(
+            () => unpaid.Gateway.RefundAsync(
+                Instruction(transactionId: LemonSqueezySamples.OrderId), CancellationToken.None));
+        var second = await Assert.ThrowsAsync<LemonSqueezyRejectedException>(
+            () => elsewhere.Gateway.RefundAsync(
+                Instruction(transactionId: LemonSqueezySamples.OrderId), CancellationToken.None));
+
+        Assert.Equal("OrderNotPaid", first.Rejection.ToString());
+        Assert.Equal("AnswerForAnotherResource", second.Rejection.ToString());
+        Assert.Equal(0, unpaid.Handler.Count(HttpMethod.Post, GatewayHarness.RefundPath));
+        Assert.Equal(0, elsewhere.Handler.Count(HttpMethod.Post, GatewayHarness.RefundPath));
+    }
+
+    /// <summary>
+    /// A refund named by its order id looks for a journal an earlier release may have left, through the checkout. When
+    /// the checkout is unknown or cannot be trusted, that journal cannot be ruled out, so the refund is refused as
+    /// unclear and nothing is sent: only a confirmed absence lets it go.
+    /// </summary>
+    /// <param name="checkoutStatus">The HTTP status the checkout read answers with.</param>
+    /// <param name="checkout">The body the checkout read answers with.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData(HttpStatusCode.NotFound, "unknown")]
+    [InlineData(HttpStatusCode.OK, "mismatch")]
+    public async Task RefundAsync_AnInstructionThatNamesTheOrderAndAnUnreadableCheckout_IsRefusedAsUnclear(
+        HttpStatusCode checkoutStatus, string checkout)
+    {
+        using var harness = new GatewayHarness();
+        harness.Handler.Reply(
+            HttpMethod.Get,
+            GatewayHarness.CheckoutPath,
+            checkoutStatus,
+            checkout == "unknown"
+                ? LemonSqueezySamples.Error("Not Found")
+                : LemonSqueezySamples.Checkout(storeId: "99"));
+        harness.Handler.Reply(HttpMethod.Get, GatewayHarness.OrderPath, HttpStatusCode.OK, LemonSqueezySamples.Order());
+        harness.Handler.Reply(
+            HttpMethod.Post, GatewayHarness.RefundPath, HttpStatusCode.OK, LemonSqueezySamples.Order(refunded: "500"));
+
+        var refusal = await Assert.ThrowsAsync<LemonSqueezyRejectedException>(
+            () => harness.Gateway.RefundAsync(
+                Instruction(transactionId: LemonSqueezySamples.OrderId), CancellationToken.None));
+
+        Assert.Equal("RefundOutcomeUnclear", refusal.Rejection.ToString());
+        Assert.Equal(0, harness.Handler.Count(HttpMethod.Post, GatewayHarness.RefundPath));
+        Assert.DoesNotContain(JournalKey, harness.Store.Values.Keys);
+    }
+
+    /// <summary>
+    /// A transaction id that is not an order id is not followed: the order is found through the checkout, as for a
+    /// payment the host holds no order id for.
+    /// </summary>
+    /// <param name="transactionId">The text the host passed.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("../v1/orders/1234")]
+    [InlineData("0123")]
+    public async Task RefundAsync_AnInstructionWithoutAUsableOrderId_FindsTheOrderThroughTheCheckout(
+        string? transactionId)
+    {
+        using var harness = await PreparedAsync();
+
+        var reference = await harness.Gateway.RefundAsync(
+            Instruction(transactionId: transactionId), CancellationToken.None);
+
+        Assert.Equal("lsq-refund-1234-500", reference);
+        Assert.Equal(1, harness.Handler.Count(HttpMethod.Get, GatewayHarness.CheckoutPath));
+    }
+
+    /// <summary>
+    /// The retry of the last refund after the longest time the host's store keeps a value is still answered with the
+    /// same reference and sends nothing when the instruction names the order, because the order itself shows the
+    /// refund. Without the order id the record has expired, so the refund is refused rather than guessed.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task RefundAsync_ARetryAfterTheLongestTimeToLive_NeedsTheOrderIdAndSendsNothing()
     {
         using var harness = await PreparedAsync(refundInterruption: FakeInterruptions.Transport);
         harness.Handler.Reply(
@@ -311,14 +436,39 @@ public sealed class LemonSqueezyRefundTests
             HttpStatusCode.OK,
             LemonSqueezySamples.Order(status: "\"refunded\"", refunded: "2500"));
         await Assert.ThrowsAsync<LemonSqueezyApiException>(
-            () => harness.Gateway.RefundAsync(Instruction(2500), CancellationToken.None));
-        var notice = LemonSqueezySamples.Webhook(eventName: "\"order_refunded\"", status: "\"refunded\"");
-        await harness.Gateway.HandleAsync(LemonSqueezySamples.SignedDelivery(notice), CancellationToken.None);
+            () => harness.Gateway.RefundAsync(
+                Instruction(2500, transactionId: LemonSqueezySamples.OrderId), CancellationToken.None));
 
         harness.Store.Elapse(PluginStoreLimits.MaxTimeToLive + TimeSpan.FromDays(1));
-        var reference = await harness.Gateway.RefundAsync(Instruction(2500), CancellationToken.None);
+        var reference = await harness.Gateway.RefundAsync(
+            Instruction(2500, transactionId: LemonSqueezySamples.OrderId), CancellationToken.None);
+        var refusal = await Assert.ThrowsAsync<LemonSqueezyRejectedException>(
+            () => harness.Gateway.RefundAsync(Instruction(2500), CancellationToken.None));
 
         Assert.Equal("lsq-refund-1234-2500", reference);
+        Assert.Equal("OrderNotRecorded", refusal.Rejection.ToString());
+        Assert.Equal(1, harness.Handler.Count(HttpMethod.Post, GatewayHarness.RefundPath));
+    }
+
+    /// <summary>
+    /// The journal is kept under the order, so a webhook notice that arrives after a refund whose answer was lost
+    /// does not clear it: the retry is still refused as unclear.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task RefundAsync_TheJournalByOrder_SurvivesALaterWebhookNotice()
+    {
+        using var harness = await PreparedAsync(refundInterruption: FakeInterruptions.Transport);
+        await Assert.ThrowsAsync<LemonSqueezyApiException>(
+            () => harness.Gateway.RefundAsync(Instruction(), CancellationToken.None));
+        var notice = LemonSqueezySamples.Webhook(eventName: "\"order_refunded\"", status: "\"partial_refund\"");
+        await harness.Gateway.HandleAsync(LemonSqueezySamples.SignedDelivery(notice), CancellationToken.None);
+
+        var unclear = await Assert.ThrowsAsync<LemonSqueezyRejectedException>(
+            () => harness.Gateway.RefundAsync(Instruction(), CancellationToken.None));
+
+        Assert.Equal("RefundOutcomeUnclear", unclear.Rejection.ToString());
+        Assert.Contains(JournalKey, harness.Store.Values.Keys);
         Assert.Equal(1, harness.Handler.Count(HttpMethod.Post, GatewayHarness.RefundPath));
     }
 
@@ -342,11 +492,8 @@ public sealed class LemonSqueezyRefundTests
     public async Task RefundAsync_OneRefundIdForTwoAmounts_IsRefused()
     {
         using var harness = await PreparedAsync();
-        var journal = new LemonSqueezyRefundStart(LemonSqueezyOrderRecords.RefundKey("refund-0001"), 400, 400);
-        await harness.Store.SetAsync(
-            OrderKey,
-            LemonSqueezyOrderRecords.Write(new LemonSqueezyOrderRecord(LemonSqueezySamples.OrderId, journal)),
-            CancellationToken.None);
+        var journal = new LemonSqueezyRefundStart(LemonSqueezyRefundJournals.RefundKey("refund-0001"), 400, 400);
+        await harness.Store.SetAsync(JournalKey, LemonSqueezyRefundJournals.Write(journal), CancellationToken.None);
 
         var refusal = await Assert.ThrowsAsync<LemonSqueezyRejectedException>(
             () => harness.Gateway.RefundAsync(Instruction(), CancellationToken.None));
@@ -364,16 +511,16 @@ public sealed class LemonSqueezyRefundTests
     public async Task RefundAsync_AJournalOfAnotherRefund_RefusesTheNewRefundAsUnclear()
     {
         using var harness = await PreparedAsync();
-        var journal = new LemonSqueezyRefundStart(LemonSqueezyOrderRecords.RefundKey("refund-0001"), 400, 400);
-        var held = LemonSqueezyOrderRecords.Write(new LemonSqueezyOrderRecord(LemonSqueezySamples.OrderId, journal));
-        await harness.Store.SetAsync(OrderKey, held, CancellationToken.None);
+        var journal = new LemonSqueezyRefundStart(LemonSqueezyRefundJournals.RefundKey("refund-0001"), 400, 400);
+        var held = LemonSqueezyRefundJournals.Write(journal);
+        await harness.Store.SetAsync(JournalKey, held, CancellationToken.None);
 
         var refusal = await Assert.ThrowsAsync<LemonSqueezyRejectedException>(
             () => harness.Gateway.RefundAsync(Instruction(refundId: "refund-0002"), CancellationToken.None));
 
         Assert.Equal("RefundOutcomeUnclear", refusal.Rejection.ToString());
         Assert.Equal(0, harness.Handler.Count(HttpMethod.Post, GatewayHarness.RefundPath));
-        Assert.Equal(held, harness.Store.Values[OrderKey]);
+        Assert.Equal(held, harness.Store.Values[JournalKey]);
     }
 
     /// <summary>
@@ -387,11 +534,8 @@ public sealed class LemonSqueezyRefundTests
         using var harness = await PreparedAsync(
             order: LemonSqueezySamples.Order(status: "\"partial_refund\"", refunded: "500"),
             refund: LemonSqueezySamples.Order(status: "\"partial_refund\"", refunded: "800"));
-        var journal = new LemonSqueezyRefundStart(LemonSqueezyOrderRecords.RefundKey("refund-0001"), 500, 500);
-        await harness.Store.SetAsync(
-            OrderKey,
-            LemonSqueezyOrderRecords.Write(new LemonSqueezyOrderRecord(LemonSqueezySamples.OrderId, journal)),
-            CancellationToken.None);
+        var journal = new LemonSqueezyRefundStart(LemonSqueezyRefundJournals.RefundKey("refund-0001"), 500, 500);
+        await harness.Store.SetAsync(JournalKey, LemonSqueezyRefundJournals.Write(journal), CancellationToken.None);
 
         var reference = await harness.Gateway.RefundAsync(
             Instruction(amountMinor: 300, alreadyRefundedMinor: 500, refundId: "refund-0002"), CancellationToken.None);
@@ -676,5 +820,40 @@ public sealed class LemonSqueezyRefundTests
             harness.Logger.Entries,
             e => e.Message.Contains(GatewayHarness.TestApiKey, StringComparison.Ordinal)
                 || e.Message.Contains(LemonSqueezySamples.WebhookSecret, StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// A refund that was in flight under an earlier release has its journal inside the old order record. After the
+    /// upgrade the retry honours it like the new journal: while the order does not show the refund it is raised as
+    /// unclear, and once the order shows it the earlier reference is answered. Nothing is sent either way, whether or
+    /// not the instruction names the order.
+    /// </summary>
+    /// <param name="namesTheOrder">Whether the instruction carries the order id.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RefundAsync_ARefundInFlightUnderAnEarlierRelease_IsNotSentAgain(bool namesTheOrder)
+    {
+        var key = LemonSqueezyRefundJournals.RefundKey("refund-0001");
+        var legacy = LemonSqueezySamples.OrderId + ";" + key + ";500;500";
+        using var unshown = await PreparedAsync();
+        await unshown.Store.SetAsync(OrderKey, legacy, CancellationToken.None);
+        using var shown = await PreparedAsync(order: LemonSqueezySamples.Order(refunded: "500"));
+        await shown.Store.SetAsync(OrderKey, legacy, CancellationToken.None);
+        var transactionId = namesTheOrder ? LemonSqueezySamples.OrderId : null;
+
+        var unclear = await Assert.ThrowsAsync<LemonSqueezyRejectedException>(
+            () => unshown.Gateway.RefundAsync(Instruction(transactionId: transactionId), CancellationToken.None));
+        var reference = await shown.Gateway.RefundAsync(
+            Instruction(transactionId: transactionId), CancellationToken.None);
+
+        Assert.Equal("RefundOutcomeUnclear", unclear.Rejection.ToString());
+        Assert.Equal("lsq-refund-1234-500", reference);
+        Assert.Equal(0, unshown.Handler.Count(HttpMethod.Post, GatewayHarness.RefundPath));
+        Assert.Equal(0, shown.Handler.Count(HttpMethod.Post, GatewayHarness.RefundPath));
+        Assert.Equal(legacy, unshown.Store.Values[OrderKey]);
+        Assert.DoesNotContain(
+            shown.Logger.Warnings, w => w.Contains("no record of sending", StringComparison.Ordinal));
     }
 }

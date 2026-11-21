@@ -12,8 +12,9 @@ namespace Innovayse.Hostpanel.Plugins.LemonSqueezy.Application;
 /// The check behind the admin's Test Connection button. It makes two real authenticated reads, of the configured store
 /// and of the configured variant, so a key of the other mode, a store or a variant that does not exist and a store in
 /// another currency than the setting all show as unavailable. It also reads how full the plugin's own store is, because
-/// the host caps it and every paid order uses one key. The detail it reports names no key and no text from Lemon
-/// Squeezy: a failed call is reported through the message of its typed exception, which is free of both.
+/// the host caps it and every payment attempt, paid order and refund uses a key for a while. The detail it reports
+/// names no key and no text from Lemon Squeezy: a failed call is reported through the message of its typed exception,
+/// which is free of both.
 /// </summary>
 internal sealed class LemonSqueezyConnectionCheck
 {
@@ -112,19 +113,14 @@ internal sealed class LemonSqueezyConnectionCheck
     {
         var accepted = $"Lemon Squeezy accepted the API key, the store and the variant of {mode} mode.";
         var keys = await _orders.CountAsync(ct);
-        if (keys is null)
-        {
-            return new PluginStatusReport(
-                PluginHealth.Healthy,
-                accepted + " This host cannot list the plugin store, so the number of orders kept in it is not known.");
-        }
-
         if (keys >= WarnAtKeys)
         {
             return new PluginStatusReport(
                 PluginHealth.Degraded,
-                $"{accepted} The plugin store holds {keys} of the {PluginStoreLimits.MaxKeys} keys the host allows, one "
-                + "for each paid order. When it is full no new order can be recorded and payers who paid are declined.");
+                $"{accepted} The plugin store holds {keys} of the {PluginStoreLimits.MaxKeys} keys the host allows: "
+                + "each payment attempt uses one for two days, each paid order one for thirty days and each refund "
+                + "one for thirty days. When it is full no new order can be recorded and payers who paid are "
+                + "declined.");
         }
 
         return new PluginStatusReport(
