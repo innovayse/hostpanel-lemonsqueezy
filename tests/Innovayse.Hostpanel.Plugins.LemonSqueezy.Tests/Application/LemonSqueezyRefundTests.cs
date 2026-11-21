@@ -82,7 +82,8 @@ public sealed class LemonSqueezyRefundTests
 
         if (recorded)
         {
-            await harness.Store.SetAsync(OrderKey, LemonSqueezySamples.OrderId, CancellationToken.None);
+            await harness.Store.SetAsync(
+                OrderKey, LemonSqueezySamples.OrderId, LemonSqueezyOrderStore.OrderRetention, CancellationToken.None);
         }
 
         return harness;
@@ -818,9 +819,9 @@ public sealed class LemonSqueezyRefundTests
 
     /// <summary>
     /// A refund that was in flight under an earlier release has its journal inside the old order record. After the
-    /// upgrade the retry honours it like the new journal: while the order does not show the refund it is raised as unclear, and
-    /// once the order shows it the earlier reference is answered. Nothing is sent either way, whether or not the
-    /// instruction names the order.
+    /// upgrade the retry honours it like the new journal: while the order does not show the refund it is raised as
+    /// unclear, and once the order shows it the earlier reference is answered. Nothing is sent either way, whether or
+    /// not the instruction names the order.
     /// </summary>
     /// <param name="namesTheOrder">Whether the instruction carries the order id.</param>
     /// <returns>A task that completes when the assertions have run.</returns>

@@ -151,8 +151,8 @@ internal sealed class LemonSqueezyOrderStore
     }
 
     /// <summary>
-    /// Finds the journal of a refund that earlier releases wrote inside the record of the payment attempt. It is read only so a
-    /// refund that was in flight at the upgrade is not sent a second time; nothing writes it any more.
+    /// Finds the journal of a refund that earlier releases wrote inside the record of the payment attempt. It is read
+    /// only so a refund that was in flight at the upgrade is not sent a second time; nothing writes it any more.
     /// </summary>
     /// <param name="orderId">The Lemon Squeezy order id.</param>
     /// <param name="orderNumber">
