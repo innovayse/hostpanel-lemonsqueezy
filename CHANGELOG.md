@@ -6,6 +6,16 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.2.0]
+
+### Changed
+
+- Built on `Hostpanel.Sdk` 3.11.0. `minHostVersion` is now 0.8.0, the first host release that ships `Hostpanel.Sdk` 3.11.0. The plugin no longer carries its own refund overload without a refund id, which on an older host is abstract, so the plugin would fail to load there.
+
+### Removed
+
+- The refund overload without a refund id. It only refused, and the SDK now gives it a default body that refuses the same way, so a refund still needs the host's refund id and nothing is sent without it.
+
 ## [1.1.0]
 
 `minHostVersion` is unchanged and the SDK pin stays at 3.7.0.

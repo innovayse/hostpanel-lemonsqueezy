@@ -16,7 +16,7 @@ is an external plugin: a separate .NET class library that references only the pu
 
 - Plugin id: `lemonsqueezy`, type `Payment`, manifest version 2, capability `endpoints` with one callback route, `POST
   /webhook`.
-- SDK: `Hostpanel.Sdk` **3.7.0** from nuget.org, pinned in `Directory.Packages.props`.
+- SDK: `Hostpanel.Sdk` **3.11.0** from nuget.org, pinned in `Directory.Packages.props`.
 - Target: `net8.0`.
 - API: Lemon Squeezy API, `https://api.lemonsqueezy.com/v1`, JSON:API (`application/vnd.api+json`), authenticated with a
   bearer API key. Test mode and live mode use the same host; the key decides the mode.
