@@ -646,16 +646,18 @@ public sealed class LemonSqueezyRefundTests
     }
 
     /// <summary>
-    /// The overload without the amount already refunded is not supported, since a repeat could not be told.
+    /// The overload without the amount already refunded is not supported, since a repeat could not be told. The plugin
+    /// does not implement it, so the contract's default body refuses it.
     /// </summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]
     public async Task RefundAsync_TheOverloadWithoutTheRefundedTotal_IsNotSupported()
     {
         using var harness = new GatewayHarness();
+        IPaymentPlugin plugin = harness.Gateway;
 
         await Assert.ThrowsAsync<NotSupportedException>(
-            () => harness.Gateway.RefundAsync(LemonSqueezySamples.CheckoutId, 500, CancellationToken.None));
+            () => plugin.RefundAsync(LemonSqueezySamples.CheckoutId, 500, CancellationToken.None));
 
         Assert.Empty(harness.Handler.Requests);
     }

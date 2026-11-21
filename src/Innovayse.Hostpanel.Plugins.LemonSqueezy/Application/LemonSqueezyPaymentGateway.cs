@@ -201,18 +201,6 @@ public sealed class LemonSqueezyPaymentGateway : PaymentGatewayBase, IPaymentPlu
 
     /// <inheritdoc/>
     /// <remarks>
-    /// Not supported: this overload carries no total the order has already refunded, so a repeat could not be told from
-    /// a new refund. The host calls <see cref="RefundAsync(RefundInstruction, CancellationToken)"/> instead.
-    /// </remarks>
-    /// <exception cref="NotSupportedException">Always: a refund needs the amount already refunded.</exception>
-    public Task<string> RefundAsync(string gatewayOrderId, long amountMinor, CancellationToken ct)
-    {
-        throw new NotSupportedException(
-            "Lemon Squeezy refunds need the amount already refunded; use the overload that takes a RefundInstruction.");
-    }
-
-    /// <inheritdoc/>
-    /// <remarks>
     /// Lemon Squeezy takes no idempotency key, so the order is read first. The total refunded on it is compared with
     /// <see cref="RefundInstruction.AlreadyRefundedMinor"/> plus this amount: when it already reaches that, the refund
     /// is a retry and nothing is sent. Otherwise the amount is sent once. The answer is the order, so the reference is
