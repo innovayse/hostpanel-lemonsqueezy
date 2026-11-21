@@ -300,11 +300,15 @@ public sealed class LemonSqueezyRefundTests
         using var harness = await PreparedAsync(
             refund: LemonSqueezySamples.Order(refunded: amountMinor.ToString(CultureInfo.InvariantCulture)));
 
+        var seeded = harness.Store.Operations.Count;
+
         await harness.Gateway.RefundAsync(Instruction(amountMinor), CancellationToken.None);
 
         Assert.Equal(PluginStoreLimits.MaxTimeToLive, harness.Store.Lifetimes[JournalKey]);
         Assert.Equal(LemonSqueezySamples.OrderId, harness.Store.Values[OrderKey]);
-        Assert.False(harness.Store.Lifetimes.ContainsKey(OrderKey));
+        Assert.Equal(LemonSqueezyOrderStore.OrderRetention, harness.Store.Lifetimes[OrderKey]);
+        Assert.DoesNotContain(
+            harness.Store.Operations.Skip(seeded), operation => operation.EndsWith(OrderKey, StringComparison.Ordinal));
     }
 
     /// <summary>
