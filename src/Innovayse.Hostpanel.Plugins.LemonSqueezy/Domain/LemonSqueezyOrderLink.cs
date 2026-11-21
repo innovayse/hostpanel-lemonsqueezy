@@ -22,20 +22,25 @@ internal static class LemonSqueezyOrderLink
     public const int MaxOrderNumberLength = 64;
 
     /// <summary>
-    /// The prefix of every store key of an order, which keeps the plugin's keys apart from any other.
+    /// The prefix of every store key of an order record, which keeps the plugin's keys apart from any other.
     /// </summary>
     private const string KeyPrefix = "lsq:order:";
+
+    /// <summary>The prefix of every store key of a checkout hint.</summary>
+    private const string CheckoutKeyPrefix = "lsq:checkout:";
 
     /// <summary>The number of values one hexadecimal digit takes.</summary>
     private const int HexDigits = 16;
 
     /// <summary>
-    /// Gets the sixteen key prefixes that together cover every store key of an order: the prefix of the keys and one
-    /// hexadecimal digit of the digest. Listing them one by one counts the keys without a listing of the whole store,
-    /// which the host cuts off at a fixed number of keys.
+    /// Gets the thirty-two key prefixes that together cover every store key of a payment attempt, the order records and
+    /// the checkout hints: the prefix of the keys and one hexadecimal digit of the digest. Listing them one by one
+    /// counts the keys without a listing of the whole store, which the host cuts off at a fixed number of keys.
     /// </summary>
     public static IReadOnlyList<string> KeyPartitions { get; } =
-        Enumerable.Range(0, HexDigits).Select(digit => KeyPrefix + digit.ToString("x", CultureInfo.InvariantCulture))
+        new[] { KeyPrefix, CheckoutKeyPrefix }
+            .SelectMany(prefix => Enumerable.Range(0, HexDigits)
+                .Select(digit => prefix + digit.ToString("x", CultureInfo.InvariantCulture)))
             .ToList();
 
     /// <summary>
@@ -53,13 +58,35 @@ internal static class LemonSqueezyOrderLink
     }
 
     /// <summary>
-    /// Builds the store key of an order number. The key is a digest of the number, so it has the characters and the
-    /// length the store allows whatever the number holds, and two numbers never share a key.
+    /// Builds the store key of the record of an order number. The key is a digest of the number, so it has the
+    /// characters and the length the store allows whatever the number holds, and two numbers never share a key.
     /// </summary>
     /// <param name="orderNumber">The host's order number, already checked by <see cref="IsOrderNumber"/>.</param>
     /// <returns>The key, 74 characters.</returns>
     /// <exception cref="ArgumentException"><paramref name="orderNumber"/> is not an order number.</exception>
     public static string StoreKey(string orderNumber)
+    {
+        return Digested(KeyPrefix, orderNumber);
+    }
+
+    /// <summary>
+    /// Builds the store key of the checkout hint of an order number, the checkout the payment was created with. It is
+    /// made like <see cref="StoreKey"/>, with a prefix of its own, so the two never share a key.
+    /// </summary>
+    /// <param name="orderNumber">The host's order number, already checked by <see cref="IsOrderNumber"/>.</param>
+    /// <returns>The key, 77 characters.</returns>
+    /// <exception cref="ArgumentException"><paramref name="orderNumber"/> is not an order number.</exception>
+    public static string CheckoutKey(string orderNumber)
+    {
+        return Digested(CheckoutKeyPrefix, orderNumber);
+    }
+
+    /// <summary>Builds a store key from a prefix and the digest of an order number.</summary>
+    /// <param name="prefix">The prefix of the kind of key.</param>
+    /// <param name="orderNumber">The host's order number.</param>
+    /// <returns>The prefix followed by the lower case hexadecimal SHA-256 of the number.</returns>
+    /// <exception cref="ArgumentException"><paramref name="orderNumber"/> is not an order number.</exception>
+    private static string Digested(string prefix, string orderNumber)
     {
         if (!IsOrderNumber(orderNumber))
         {
@@ -67,6 +94,6 @@ internal static class LemonSqueezyOrderLink
         }
 
         var digest = SHA256.HashData(Encoding.UTF8.GetBytes(orderNumber));
-        return KeyPrefix + Convert.ToHexString(digest).ToLowerInvariant();
+        return prefix + Convert.ToHexString(digest).ToLowerInvariant();
     }
 }

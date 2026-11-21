@@ -14,7 +14,17 @@ public sealed class LemonSqueezyRequestsTests
     private static LemonSqueezyCheckoutOrder Order(string orderNumber, DateTimeOffset expiresAt)
     {
         return new LemonSqueezyCheckoutOrder(
-            orderNumber, 2500, "https://panel.example.test/return", "Hosting", 77, 88, true, expiresAt, null, null);
+            orderNumber,
+            2500,
+            "https://panel.example.test/return",
+            "Hosting",
+            77,
+            88,
+            true,
+            expiresAt,
+            null,
+            null,
+            null);
     }
 
     /// <summary>The whole checkout body is written exactly as documented, member by member.</summary>
@@ -94,5 +104,24 @@ public sealed class LemonSqueezyRequestsTests
 
         Assert.DoesNotContain("email", body, StringComparison.Ordinal);
         Assert.DoesNotContain("locale", body, StringComparison.Ordinal);
+    }
+
+    /// <summary>The payer's name is written in <c>checkout_data.name</c>, and left out when there is none.</summary>
+    [Fact]
+    public void CreateCheckout_AName_IsWrittenInItsDocumentedMemberAndLeftOutWhenAbsent()
+    {
+        var named = Order("INV-1", DateTimeOffset.UnixEpoch) with { PayerName = "Anna Petrosyan" };
+
+        using var document = JsonDocument.Parse(LemonSqueezyRequests.CreateCheckout(named));
+
+        var data = document.RootElement.GetProperty("data").GetProperty("attributes").GetProperty("checkout_data");
+        Assert.Equal("Anna Petrosyan", data.GetProperty("name").GetString());
+        Assert.False(data.TryGetProperty("email", out _));
+
+        using var unnamed = JsonDocument.Parse(
+            LemonSqueezyRequests.CreateCheckout(Order("INV-1", DateTimeOffset.UnixEpoch)));
+        var unnamedData = unnamed.RootElement.GetProperty("data").GetProperty("attributes")
+            .GetProperty("checkout_data");
+        Assert.False(unnamedData.TryGetProperty("name", out _));
     }
 }

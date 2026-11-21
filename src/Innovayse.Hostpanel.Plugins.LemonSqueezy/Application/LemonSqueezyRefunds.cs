@@ -12,8 +12,10 @@ namespace Innovayse.Hostpanel.Plugins.LemonSqueezy.Application;
 /// Refunds a paid order, once. Lemon Squeezy takes no idempotency key and answers a refund with the order, not with a
 /// refund of its own, so a repeat is told from a new refund by the total refunded on the order: when it already reaches
 /// what the host had refunded before plus this amount, the refund happened and nothing is sent. The host's refund id
-/// and the amount are written to the order's record before the request, so a retry that finds the order still showing
-/// the old total never sends a second request: it is raised as unclear instead. Money is moved only after the order
+/// and the amount are written to the order's journal before the request, so a retry that finds the order still showing
+/// the old total never sends a second request: it is raised as unclear instead. The order is the one the host recorded
+/// from this plugin's own paid status (<see cref="RefundInstruction.TransactionId"/>), or, for a payment the host holds
+/// no order id for, the one found through the checkout and the webhook's record. Money is moved only after the order
 /// has been read from Lemon Squeezy and found to be a paid order of the configured store and mode.
 /// </summary>
 internal sealed class LemonSqueezyRefunds
@@ -68,38 +70,20 @@ internal sealed class LemonSqueezyRefunds
     /// paid, Lemon Squeezy did not confirm the refund, the refund id was used for another amount, or the refund was
     /// started earlier and its outcome is unclear.
     /// </exception>
-    /// <exception cref="PluginStoreQuotaException">The journal could not be written or cleared.</exception>
+    /// <exception cref="PluginStoreQuotaException">The journal could not be written.</exception>
     /// <exception cref="Exception">
     /// A failure of a call to Lemon Squeezy. A refund request that timed out may still have been made, so it is raised,
     /// and the host's retry finds it through the refunded total, or is refused as unclear while the order does not
     /// show it.
     /// </exception>
     /// <remarks>
-    /// The record holds at most one journal, of the last refund started. While the order does not yet show that
-    /// refund (its refunded total is below the total the journal expects), a new refund with another refund id is
+    /// The store keeps at most one journal for an order, of the last refund started. While the order does not yet show
+    /// that refund (its refunded total is below the total the journal expects), a new refund with another refund id is
     /// refused as unclear, because the first may have been made and not yet shown.
     /// </remarks>
     public async Task<string> RefundAsync(RefundInstruction instruction, CancellationToken ct)
     {
-        var location = await _locator.FindAsync(instruction.GatewayOrderId, ct);
-        switch (location.Kind)
-        {
-            case LemonSqueezyLocationKind.Unknown:
-                throw new LemonSqueezyRejectedException(LemonSqueezyRejection.CheckoutUnknown);
-            case LemonSqueezyLocationKind.Mismatch:
-                throw new LemonSqueezyRejectedException(LemonSqueezyRejection.AnswerForAnotherResource);
-            case LemonSqueezyLocationKind.Located:
-                break;
-            default:
-                throw new ArgumentOutOfRangeException(nameof(location), location.Kind, "Unknown location kind.");
-        }
-
-        if (location is not { OrderNumber: { } orderNumber, Order: { } recorded })
-        {
-            throw new LemonSqueezyRejectedException(LemonSqueezyRejection.OrderNotRecorded);
-        }
-
-        var orderId = recorded.OrderId;
+        var (orderId, knownNumber) = await OrderIdOfAsync(instruction, ct);
         var order = await _api.GetOrderAsync(orderId, ct)
             ?? throw new LemonSqueezyRejectedException(LemonSqueezyRejection.OrderUnknown);
         var (total, refunded) = RequireRefundable(order, orderId);
@@ -107,7 +91,10 @@ internal sealed class LemonSqueezyRefunds
         // The host repeats AlreadyRefundedMinor on every retry, so the total after this refund is the same each time.
         var expected = instruction.AlreadyRefundedMinor + instruction.AmountMinor;
         var reference = LemonSqueezyRefundReferences.For(orderId, expected);
-        var journal = JournalOf(recorded, instruction.RefundId);
+        var kept = await FindJournalAsync(instruction, orderId, knownNumber, ct);
+        var journal = kept is not null && kept.RefundKey == LemonSqueezyRefundJournals.RefundKey(instruction.RefundId)
+            ? kept
+            : null;
         if (journal is not null && journal.AmountMinor != instruction.AmountMinor)
         {
             throw new LemonSqueezyRejectedException(LemonSqueezyRejection.RefundChanged);
@@ -131,7 +118,7 @@ internal sealed class LemonSqueezyRefunds
             throw new LemonSqueezyRejectedException(LemonSqueezyRejection.RefundOutcomeUnclear);
         }
 
-        if (recorded.Refund is { } other && refunded < other.ExpectedTotalMinor)
+        if (kept is not null && refunded < kept.ExpectedTotalMinor)
         {
             // The journal is of another refund id and the order does not show that refund yet, so it may still be on
             // its way. A second refund now could pay twice; an administrator settles the first. A journal the order
@@ -150,9 +137,8 @@ internal sealed class LemonSqueezyRefunds
         }
 
         // Written before the request: the request may be made although its answer never arrives.
-        await _orders.StartRefundAsync(
-            orderNumber, recorded, instruction.RefundId, instruction.AmountMinor, expected, ct);
-        var updated = await SendAsync(orderNumber, recorded, instruction, ct);
+        await _orders.StartRefundAsync(orderId, instruction.RefundId, instruction.AmountMinor, expected, ct);
+        var updated = await SendAsync(orderId, instruction, ct);
         if (!updated.IsFor(orderId)
             || updated.RefundedMinor is not { } after
             || after < refunded + instruction.AmountMinor)
@@ -169,34 +155,105 @@ internal sealed class LemonSqueezyRefunds
         return reference;
     }
 
-    /// <summary>Finds the journal of a refund in the record of an order.</summary>
-    /// <param name="recorded">The record.</param>
-    /// <param name="refundId">The host's refund id.</param>
-    /// <returns>The journal when it is the one of this refund, otherwise <see langword="null"/>.</returns>
-    private static LemonSqueezyRefundStart? JournalOf(LemonSqueezyOrderRecord recorded, string refundId)
+    /// <summary>
+    /// Works out which order a refund is for. When the host holds the order id this plugin reported as the transaction
+    /// id of the paid payment, that is the order: it needs no record, so a refund never depends on
+    /// what the webhook wrote or on whether it has expired. Otherwise the order is the one the webhook recorded for the
+    /// checkout.
+    /// </summary>
+    /// <param name="instruction">The refund.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>
+    /// The Lemon Squeezy order id and, when the checkout was read to find it, the host order number it carries.
+    /// </returns>
+    /// <exception cref="LemonSqueezyRejectedException">
+    /// The checkout is unknown or cannot be trusted, or no order is recorded for it.
+    /// </exception>
+    /// <exception cref="Exception">A failure of the call that reads the checkout.</exception>
+    private async Task<(string OrderId, string? OrderNumber)> OrderIdOfAsync(
+        RefundInstruction instruction, CancellationToken ct)
     {
-        return recorded.Refund is { } started && started.RefundKey == LemonSqueezyOrderRecords.RefundKey(refundId)
-            ? started
-            : null;
+        if (instruction.TransactionId is { } transactionId
+            && LemonSqueezyIdentifiers.ReadNumber(transactionId) is not null)
+        {
+            return (transactionId, null);
+        }
+
+        var location = await _locator.FindAsync(instruction.GatewayOrderId, ct);
+        switch (location.Kind)
+        {
+            case LemonSqueezyLocationKind.Unknown:
+                throw new LemonSqueezyRejectedException(LemonSqueezyRejection.CheckoutUnknown);
+            case LemonSqueezyLocationKind.Mismatch:
+                throw new LemonSqueezyRejectedException(LemonSqueezyRejection.AnswerForAnotherResource);
+            case LemonSqueezyLocationKind.Located:
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(location), location.Kind, "Unknown location kind.");
+        }
+
+        var orderId = location.Order?.OrderId
+            ?? throw new LemonSqueezyRejectedException(LemonSqueezyRejection.OrderNotRecorded);
+        return (orderId, location.OrderNumber);
+    }
+
+    /// <summary>
+    /// Finds the journal of the refund started last on an order: the one under the order id, and, when there is none,
+    /// the one earlier releases kept in the record of the payment attempt. The second read is a compatibility read for
+    /// a refund that was in flight at the upgrade, which must not be sent again. It needs the order number the
+    /// checkout carries, so a refund named by its order id reads the checkout for it. Only a confirmed absence lets
+    /// the refund go: when the order number cannot be had, the journal cannot be ruled out.
+    /// </summary>
+    /// <param name="instruction">The refund.</param>
+    /// <param name="orderId">The Lemon Squeezy order id.</param>
+    /// <param name="knownOrderNumber">The order number, when the checkout has been read already.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The journal, or <see langword="null"/> when none is kept.</returns>
+    /// <exception cref="LemonSqueezyRejectedException">
+    /// The checkout is unknown or cannot be trusted, so an earlier journal cannot be ruled out and the outcome of the
+    /// refund is unclear.
+    /// </exception>
+    /// <exception cref="Exception">A failure of the call that reads the checkout.</exception>
+    private async Task<LemonSqueezyRefundStart?> FindJournalAsync(
+        RefundInstruction instruction, string orderId, string? knownOrderNumber, CancellationToken ct)
+    {
+        if (await _orders.FindRefundAsync(orderId, ct) is { } current)
+        {
+            return current;
+        }
+
+        var orderNumber = knownOrderNumber
+            ?? (await _locator.FindAsync(instruction.GatewayOrderId, ct)).OrderNumber;
+        if (orderNumber is null)
+        {
+            // Unknown or untrusted checkout: an earlier journal cannot be read, so it cannot be ruled out, and
+            // sending now could pay twice.
+            _logger.LogWarning(
+                "Lemon Squeezy order {OrderId} has no refund journal under its id and the checkout could not be read "
+                + "for an earlier one, so refund {RefundId} is not sent",
+                orderId,
+                instruction.RefundId);
+            throw new LemonSqueezyRejectedException(LemonSqueezyRejection.RefundOutcomeUnclear);
+        }
+
+        return await _orders.FindLegacyRefundAsync(orderId, orderNumber, ct);
     }
 
     /// <summary>
     /// Sends the refund. A refusal proves the refund was not made, so its journal is cleared and a retry may send it
     /// again; a timeout, a broken connection or a server fault proves nothing, so the journal stays.
     /// </summary>
-    /// <param name="orderNumber">The host's order number.</param>
-    /// <param name="recorded">The record the journal was written into.</param>
+    /// <param name="orderId">The Lemon Squeezy order id.</param>
     /// <param name="instruction">The refund.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>The order as Lemon Squeezy reports it after the refund.</returns>
     /// <exception cref="LemonSqueezyCallException">The call failed.</exception>
-    /// <exception cref="PluginStoreQuotaException">The journal could not be cleared.</exception>
     private async Task<LemonSqueezyOrder> SendAsync(
-        string orderNumber, LemonSqueezyOrderRecord recorded, RefundInstruction instruction, CancellationToken ct)
+        string orderId, RefundInstruction instruction, CancellationToken ct)
     {
         try
         {
-            return await _api.RefundOrderAsync(recorded.OrderId, instruction.AmountMinor, ct);
+            return await _api.RefundOrderAsync(orderId, instruction.AmountMinor, ct);
         }
         catch (LemonSqueezyCallException ex) when (ex.ProvesNoEffect)
         {
@@ -204,8 +261,8 @@ internal sealed class LemonSqueezyRefunds
             _logger.LogWarning(
                 "Lemon Squeezy refused refund {RefundId} of order {OrderId}, so it was not made",
                 instruction.RefundId,
-                recorded.OrderId);
-            await _orders.ClearRefundAsync(orderNumber, recorded, ct);
+                orderId);
+            await _orders.ClearRefundAsync(orderId, ct);
             throw;
         }
     }

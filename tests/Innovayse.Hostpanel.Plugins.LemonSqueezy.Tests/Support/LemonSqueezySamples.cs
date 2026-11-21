@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Hostpanel.Sdk.Plugins.Endpoints;
 using Hostpanel.Sdk.Plugins.Enums;
+using Hostpanel.Sdk.Plugins.Host;
 
 namespace Innovayse.Hostpanel.Plugins.LemonSqueezy.Tests.Support;
 
@@ -185,13 +186,15 @@ internal static class LemonSqueezySamples
     /// <param name="area">The area the call came through.</param>
     /// <param name="route">The declared route that matched.</param>
     /// <param name="headerName">The name of the signature header, as the host forwards it.</param>
+    /// <param name="host">The host facts the call carries, or <see langword="null"/> for a plain host.</param>
     /// <returns>The call.</returns>
     public static PluginCall Delivery(
         string body,
         string? signature,
         PluginArea area = PluginArea.Callback,
         string route = "/webhook",
-        string headerName = "X-Signature")
+        string headerName = "X-Signature",
+        IPluginHostApi? host = null)
     {
         var headers = new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase);
         if (signature is not null)
@@ -206,7 +209,7 @@ internal static class LemonSqueezySamples
             Route = route,
             Language = "en",
             Caller = new PluginCaller { UserRef = "callback" },
-            Host = new FakePluginHost(),
+            Host = host ?? new FakePluginHost(),
             Store = new FakePluginStore(),
             Headers = headers,
             Body = Encoding.UTF8.GetBytes(body),
@@ -216,10 +219,11 @@ internal static class LemonSqueezySamples
 
     /// <summary>Builds the call of a signed delivery.</summary>
     /// <param name="body">The request body, signed with the secret of the harness.</param>
+    /// <param name="host">The host facts the call carries, or <see langword="null"/> for a plain host.</param>
     /// <returns>The call.</returns>
-    public static PluginCall SignedDelivery(string body)
+    public static PluginCall SignedDelivery(string body, IPluginHostApi? host = null)
     {
-        return Delivery(body, Sign(body));
+        return Delivery(body, Sign(body), host: host);
     }
 
     /// <summary>Reads the <c>id</c> of a document, to check what a test sent on.</summary>

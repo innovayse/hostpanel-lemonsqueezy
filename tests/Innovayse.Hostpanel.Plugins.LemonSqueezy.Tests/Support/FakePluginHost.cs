@@ -6,7 +6,7 @@ namespace Innovayse.Hostpanel.Plugins.LemonSqueezy.Tests.Support;
 /// A stand-in for the host facts a call carries: a callback never reads them, so every member refuses, and a test fails
 /// loudly if the plugin ever starts to.
 /// </summary>
-internal sealed class FakePluginHost : IPluginHostApi
+internal class FakePluginHost : IPluginHostApi
 {
     /// <inheritdoc/>
     public Task<PluginClientProfile?> GetProfileAsync(CancellationToken ct)
