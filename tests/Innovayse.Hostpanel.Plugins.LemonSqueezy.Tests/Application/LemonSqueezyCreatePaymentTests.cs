@@ -211,18 +211,22 @@ public sealed class LemonSqueezyCreatePaymentTests
     public async Task CreatePaymentAsync_TheProductName_IsTheCutInvoiceTextOrTheOrderNumber()
     {
         using var harness = new GatewayHarness();
+
+        // Two payments, so the second is not a retry that would reuse the checkout of the first.
         Answer(harness);
+        Answer(harness, LemonSqueezySamples.Checkout(custom: "{\"hostpanel_order\":\"INV-1002\"}"));
 
         await harness.Gateway.CreatePaymentAsync(
             Instruction(description: new string('x', 400)), CancellationToken.None);
-        await harness.Gateway.CreatePaymentAsync(Instruction(description: null), CancellationToken.None);
+        await harness.Gateway.CreatePaymentAsync(
+            Instruction(orderNumber: "INV-1002", description: null), CancellationToken.None);
 
         var names = harness.Handler.Requests
             .Select(r => JsonDocument.Parse(r.Body).RootElement.GetProperty("data").GetProperty("attributes")
                 .GetProperty("product_options").GetProperty("name").GetString())
             .ToList();
         Assert.Equal(new string('x', 100), names[0]);
-        Assert.Equal(LemonSqueezySamples.OrderNumber, names[1]);
+        Assert.Equal("INV-1002", names[1]);
     }
 
     /// <summary>A return address that is not an absolute https address is refused before any call.</summary>
@@ -525,5 +529,71 @@ public sealed class LemonSqueezyCreatePaymentTests
         Assert.Equal(LemonSqueezySamples.CheckoutId, session.GatewayOrderId);
         Assert.Empty(harness.Store.Values);
         Assert.Contains("store is full", Assert.Single(harness.Logger.Warnings), StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A retry of the same payment, while its checkout is open and unpaid, is answered with that checkout: the
+    /// checkout is read back and no second one is created.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task CreatePaymentAsync_ARetryWhileTheCheckoutIsOpen_ReusesItAndCreatesNoSecond()
+    {
+        using var harness = new GatewayHarness();
+        Answer(harness);
+        harness.Handler.Reply(HttpMethod.Get, GatewayHarness.CheckoutPath, HttpStatusCode.OK, LemonSqueezySamples.Checkout());
+
+        var first = await harness.Gateway.CreatePaymentAsync(Instruction(), CancellationToken.None);
+        var retry = await harness.Gateway.CreatePaymentAsync(Instruction(), CancellationToken.None);
+
+        Assert.Equal(first, retry);
+        Assert.Equal(1, harness.Handler.Count(HttpMethod.Post, CheckoutsPath));
+        Assert.Equal(1, harness.Handler.Count(HttpMethod.Get, GatewayHarness.CheckoutPath));
+    }
+
+    /// <summary>
+    /// A retry whose checkout is gone, close to its expiry, for another amount or already has an order gets a new
+    /// checkout instead.
+    /// </summary>
+    /// <param name="case">Which reason the earlier checkout cannot be reused.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData("unknown")]
+    [InlineData("expiring")]
+    [InlineData("otherAmount")]
+    [InlineData("ordered")]
+    public async Task CreatePaymentAsync_ARetryWhoseCheckoutCannotBeReused_CreatesANewOne(string @case)
+    {
+        using var harness = new GatewayHarness();
+        Answer(harness);
+        await harness.Gateway.CreatePaymentAsync(Instruction(), CancellationToken.None);
+        switch (@case)
+        {
+            case "unknown":
+                harness.Handler.Reply(
+                    HttpMethod.Get, GatewayHarness.CheckoutPath, HttpStatusCode.NotFound, "{\"errors\":[{\"status\":\"404\"}]}");
+                break;
+            case "expiring":
+                harness.Time.Advance(TimeSpan.FromMinutes(23 * 60 + 30));
+                harness.Handler.Reply(
+                    HttpMethod.Get, GatewayHarness.CheckoutPath, HttpStatusCode.OK, LemonSqueezySamples.Checkout());
+                break;
+            case "otherAmount":
+                harness.Handler.Reply(
+                    HttpMethod.Get,
+                    GatewayHarness.CheckoutPath,
+                    HttpStatusCode.OK,
+                    LemonSqueezySamples.Checkout(customPrice: "9900"));
+                break;
+            default:
+                await new LemonSqueezyOrderStore(harness.Store).RecordAsync(
+                    LemonSqueezySamples.OrderNumber, LemonSqueezySamples.OrderId, false, CancellationToken.None);
+                break;
+        }
+
+        Answer(harness);
+        await harness.Gateway.CreatePaymentAsync(Instruction(), CancellationToken.None);
+
+        Assert.Equal(2, harness.Handler.Count(HttpMethod.Post, CheckoutsPath));
     }
 }

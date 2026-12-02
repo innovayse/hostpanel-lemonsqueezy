@@ -32,6 +32,10 @@ is an external plugin: a separate .NET class library that references only the pu
 | Refund | `GET` checkout, `GET` order, then `POST /v1/orders/{id}/refund` | Full or partial, only for a paid order. See "Refunds". |
 | Cancel | not supported | The plugin does not implement `IPaymentCancelPlugin`. |
 
+Retries: Lemon Squeezy takes no idempotency key, so a repeated start of the same payment (the same host order number) first reads back the checkout remembered for it. That checkout is handed out again, and no second one is created, when it is still the checkout that would be created now (same store, variant, mode, price and order number, on a store page), has more than one hour left (`LemonSqueezyPaymentGateway.ReuseMargin`) and no order is recorded for it. Otherwise (checkout unknown, nearly expired, other amount, already ordered, or the remembered hint expired) a new checkout is created. The payer's e-mail address, name and language of the first attempt stay on the reused checkout.
+
+Currency: the plugin answers `AcceptsCurrency` true only for the numeric code of the configured `currency` setting, so the host offers the gateway only for invoices in that currency.
+
 Amounts: Lemon Squeezy takes and reports whole numbers of cents of the store currency, which is the host's own unit for
 the 12 two-decimal currencies the plugin lists. An amount that is zero, negative or above 2147483647 (a bound the plugin
 chose, the reference states none) is refused before any call, and a reported amount outside that range, a fraction, a
@@ -125,6 +129,29 @@ nothing: the host calls this plugin's status read, which reads the order from th
 delivery, a refund notice, a failed order and a refused delivery ask nothing. When the hint has expired the order is
 recorded and acknowledged, and the host's polling settles the payment. A host that does not offer the interface, or that
 ignores the request, behaves exactly as before.
+
+## Lemon Squeezy is the merchant of record, and tax
+
+Lemon Squeezy sells to the payer as the merchant of record: it is the seller on the receipt, and it calculates, collects
+and remits sales tax and VAT itself (see <https://docs.lemonsqueezy.com/help/payments/merchant-of-record>). Hostpanel
+and the plugin never calculate, add or report tax for a Lemon Squeezy payment, and the plugin sends no tax field to the
+checkout.
+
+- **What the invoice amount means.** The host's invoice amount is the price of the checkout (`custom_price`, in cents of
+  the store currency). A payment is paid when the order's priced amount equals that price, as described under "Payment
+  states".
+- **Tax included in the price** (`tax_inclusive` true on the order): the payer pays exactly the invoice amount, and the
+  tax is part of it. The order total equals the invoice amount.
+- **Tax added on top** (`tax_inclusive` false): the invoice amount is the pre-tax subtotal, and Lemon Squeezy adds the
+  tax for the payer's country, so the payer is charged more than the invoice amount. The order is still paid for the
+  invoice amount: the plugin compares the subtotal, not the total, and the invoice is credited by its own amount.
+- Which of the two applies is a setting of the Lemon Squeezy store and of the payer's country, not of this plugin.
+  The amount the payer actually pays, and the tax in it, are on Lemon Squeezy's receipt and in its dashboard, not in
+  Hostpanel; the net you receive after Lemon Squeezy's fees and tax is paid out by Lemon Squeezy.
+- A refund is limited by what the order can give back (its total, tax included), and Lemon Squeezy decides how the tax
+  part is returned.
+- The billing country and the payer's tax number are not sent from Hostpanel; the payer enters them on the Lemon
+  Squeezy page.
 
 ## Payment states
 

@@ -6,6 +6,12 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- A retry of the same payment reuses the open checkout instead of creating a second one.
+- README section on Lemon Squeezy as merchant of record and how tax relates to the invoice amount.
+- Tests that `AcceptsCurrency` accepts only the configured currency.
+
 ## [1.3.0]
 
 `minHostVersion` stays 0.8.0, the SDK pin stays 3.11.0 and the manifest capabilities are unchanged.
