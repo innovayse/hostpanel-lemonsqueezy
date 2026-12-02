@@ -1,4 +1,5 @@
 using System.Net;
+using Hostpanel.Sdk.Plugins.Payment;
 using Innovayse.Hostpanel.Plugins.LemonSqueezy.Domain;
 using Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure.Configuration;
 using Innovayse.Hostpanel.Plugins.LemonSqueezy.Tests.Support;
@@ -184,5 +185,27 @@ public sealed class LemonSqueezyConfigurationTests
         await harness.Gateway.GetStatusAsync(LemonSqueezySamples.CheckoutId, CancellationToken.None);
 
         Assert.Equal("lemonsqueezy", Assert.Single(harness.Factory.RequestedNames));
+    }
+
+    /// <summary>
+    /// The host asks <see cref="IPaymentPlugin.AcceptsCurrency"/> before it offers the gateway for an invoice: only
+    /// the numeric code of the configured currency is accepted, nothing else.
+    /// </summary>
+    /// <param name="configured">The currency setting.</param>
+    /// <param name="numeric">The numeric code that is asked about.</param>
+    /// <param name="expected">Whether it is accepted.</param>
+    [Theory]
+    [InlineData("USD", "840", true)]
+    [InlineData("USD", "978", false)]
+    [InlineData("EUR", "978", true)]
+    [InlineData("EUR", "840", false)]
+    [InlineData("EUR", "USD", false)]
+    [InlineData("EUR", "", false)]
+    public void AcceptsCurrency_OnlyTheConfiguredCurrency_IsAccepted(string configured, string numeric, bool expected)
+    {
+        using var harness = new GatewayHarness(
+            new Dictionary<string, string?> { [LemonSqueezyConfigKeys.Currency] = configured });
+
+        Assert.Equal(expected, ((IPaymentPlugin)harness.Gateway).AcceptsCurrency(numeric));
     }
 }

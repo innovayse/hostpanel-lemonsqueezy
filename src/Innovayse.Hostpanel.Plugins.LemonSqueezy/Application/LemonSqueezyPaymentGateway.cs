@@ -37,6 +37,12 @@ public sealed class LemonSqueezyPaymentGateway : PaymentGatewayBase, IPaymentPlu
     /// </summary>
     public static readonly TimeSpan CheckoutLifetime = TimeSpan.FromHours(24);
 
+    /// <summary>
+    /// The least time an earlier checkout must have left to be handed out again for a retry of the same payment; a
+    /// checkout closer to its expiry is replaced, so the payer is never sent to a page about to close.
+    /// </summary>
+    public static readonly TimeSpan ReuseMargin = TimeSpan.FromHours(1);
+
     /// <summary>HTTP client used for every call to Lemon Squeezy.</summary>
     private readonly HttpClient _http;
 
@@ -147,15 +153,17 @@ public sealed class LemonSqueezyPaymentGateway : PaymentGatewayBase, IPaymentPlu
             LemonSqueezyPayerEmails.Prefill(instruction.PayerEmail),
             LemonSqueezyLocales.For(instruction.Language),
             LemonSqueezyPayerNames.Prefill(instruction.PayerName));
-        var checkout = await CreateClient(environment.Mode).CreateCheckoutAsync(order, ct);
+        var api = CreateClient(environment.Mode);
 
-        if (checkout.Id is not { } id
-            || !LemonSqueezyIdentifiers.IsCheckoutId(id)
-            || checkout.StoreId != order.StoreId
-            || checkout.VariantId != order.VariantId
-            || checkout.TestMode != order.TestMode
-            || checkout.CustomPriceMinor != order.AmountMinor
-            || checkout.OrderNumber != order.OrderNumber)
+        // A retry of the same payment must not open a second checkout: the open one is handed out again.
+        if (await FindOpenCheckoutAsync(api, order, ct) is { } open)
+        {
+            return open;
+        }
+
+        var checkout = await api.CreateCheckoutAsync(order, ct);
+
+        if (!IsCheckoutOf(checkout, order) || checkout.Id is not { } id)
         {
             throw new LemonSqueezyRejectedException(LemonSqueezyRejection.CheckoutNotUsable);
         }
@@ -302,6 +310,55 @@ public sealed class LemonSqueezyPaymentGateway : PaymentGatewayBase, IPaymentPlu
                 "The plugin store is full, so the checkout of a new payment could not be remembered; the payment is "
                 + "settled by the host's polling instead of by the webhook");
         }
+    }
+
+    /// <summary>
+    /// Finds the checkout an earlier attempt of the same payment created, when it can still be paid.
+    /// </summary>
+    /// <remarks>
+    /// Lemon Squeezy takes no idempotency key, so the checkout remembered for the order number is read back. It is
+    /// reused only when it is the checkout that would be created now (same store, variant, mode, price and order
+    /// number, on a store page), has at least <see cref="ReuseMargin"/> left to live, and no order was recorded for
+    /// it. Anything else, including a checkout Lemon Squeezy no longer knows, is replaced by a new one.
+    /// </remarks>
+    /// <param name="api">The client to ask with.</param>
+    /// <param name="order">What the checkout would be created from.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The session of the open checkout, or <see langword="null"/> when a new one must be created.</returns>
+    private async Task<PaymentSession?> FindOpenCheckoutAsync(
+        ILemonSqueezyApi api, LemonSqueezyCheckoutOrder order, CancellationToken ct)
+    {
+        if (await _orders.FindCheckoutAsync(order.OrderNumber, ct) is not { } checkoutId
+            || await _orders.FindAsync(order.OrderNumber, ct) is not null
+            || await api.GetCheckoutAsync(checkoutId, ct) is not { } existing)
+        {
+            return null;
+        }
+
+        if (existing.Url is not { } url
+            || !existing.IsFor(checkoutId)
+            || !IsCheckoutOf(existing, order)
+            || !LemonSqueezyHosts.IsCheckoutUrl(url)
+            || existing.ExpiresAt is { } expiresAt && expiresAt - _time.GetUtcNow() < ReuseMargin)
+        {
+            return null;
+        }
+
+        return new PaymentSession(checkoutId, url);
+    }
+
+    /// <summary>Tells whether a checkout is the one that was asked for.</summary>
+    /// <param name="checkout">The checkout as Lemon Squeezy reported it.</param>
+    /// <param name="order">What the checkout is created from.</param>
+    /// <returns><see langword="true"/> when it has a checkout id and every checked member matches.</returns>
+    private static bool IsCheckoutOf(LemonSqueezyCheckout checkout, LemonSqueezyCheckoutOrder order)
+    {
+        return LemonSqueezyIdentifiers.IsCheckoutId(checkout.Id)
+            && checkout.StoreId == order.StoreId
+            && checkout.VariantId == order.VariantId
+            && checkout.TestMode == order.TestMode
+            && checkout.CustomPriceMinor == order.AmountMinor
+            && checkout.OrderNumber == order.OrderNumber;
     }
 
     /// <summary>Builds the status of a checkout Lemon Squeezy does not know.</summary>
