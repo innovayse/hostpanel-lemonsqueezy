@@ -124,4 +124,20 @@ public sealed class LemonSqueezyRequestsTests
             .GetProperty("checkout_data");
         Assert.False(unnamedData.TryGetProperty("name", out _));
     }
+
+    /// <summary>The billing country is written in <c>checkout_data.billing_address.country</c> and left out when absent.</summary>
+    [Fact]
+    public void CreateCheckout_ACountry_IsWrittenInItsDocumentedMemberAndLeftOutWhenAbsent()
+    {
+        var withCountry = Order("INV-1", DateTimeOffset.UnixEpoch) with { BillingCountry = "AM" };
+
+        using var document = JsonDocument.Parse(LemonSqueezyRequests.CreateCheckout(withCountry));
+        using var without = JsonDocument.Parse(
+            LemonSqueezyRequests.CreateCheckout(Order("INV-1", DateTimeOffset.UnixEpoch)));
+
+        var data = document.RootElement.GetProperty("data").GetProperty("attributes").GetProperty("checkout_data");
+        Assert.Equal("AM", data.GetProperty("billing_address").GetProperty("country").GetString());
+        var plain = without.RootElement.GetProperty("data").GetProperty("attributes").GetProperty("checkout_data");
+        Assert.False(plain.TryGetProperty("billing_address", out _));
+    }
 }

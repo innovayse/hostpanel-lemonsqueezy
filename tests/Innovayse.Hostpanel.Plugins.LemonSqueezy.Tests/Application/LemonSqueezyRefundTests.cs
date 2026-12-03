@@ -856,4 +856,19 @@ public sealed class LemonSqueezyRefundTests
         Assert.DoesNotContain(
             shown.Logger.Warnings, w => w.Contains("no record of sending", StringComparison.Ordinal));
     }
+
+    /// <summary>A refund the host states in another currency than the store charges in is refused before any call.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task RefundAsync_AnotherCurrencyThanTheStore_IsRefusedBeforeAnyCall()
+    {
+        using var harness = await PreparedAsync();
+
+        var refusal = await Assert.ThrowsAsync<LemonSqueezyRejectedException>(
+            () => harness.Gateway.RefundAsync(Instruction() with { Currency = "978" }, CancellationToken.None));
+
+        Assert.Equal("UnsupportedCurrency", refusal.Rejection.ToString());
+        Assert.Empty(harness.Handler.Requests);
+        Assert.Equal(0, harness.Handler.Count(HttpMethod.Post, GatewayHarness.RefundPath));
+    }
 }

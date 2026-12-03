@@ -4,9 +4,20 @@ All notable changes to this plugin are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the plugin follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.4.0]
+
+The plugin moves to `Hostpanel.Sdk` 3.19.0 and needs a host of 0.12.0 or later (`minHostVersion`), the first host
+release that reads the reversed payment state. The manifest names the SDK it was built against (`sdkPackageVersion`).
 
 ### Added
+
+- An order Lemon Squeezy judged `fraudulent` is reported as `Reversed` instead of `Declined`: the gateway itself took
+  the payment back with no refund from the host, so the host reverses the payment it recorded and reopens the invoice.
+  A `failed` or `refunded` order stays `Declined`, because a refund the host asked for must never read as a reversal.
+- The checkout is prefilled with the payer's billing country (`checkout_data.billing_address.country`) when the host
+  knows it and it is a two letter ISO 3166-1 code; anything else is left out. The tax number is still not sent.
+- A payment or a refund the host states in another currency than the store charges in is refused before any call
+  (`PaymentInstruction.Currency`, `RefundInstruction.Currency`); a host that states none is charged as before.
 
 - A retry of the same payment reuses the open checkout instead of creating a second one.
 - README section on Lemon Squeezy as merchant of record and how tax relates to the invoice amount.
