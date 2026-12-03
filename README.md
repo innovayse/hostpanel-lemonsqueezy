@@ -16,7 +16,7 @@ is an external plugin: a separate .NET class library that references only the pu
 
 - Plugin id: `lemonsqueezy`, type `Payment`, manifest version 2, capability `endpoints` with one callback route, `POST
   /webhook`.
-- SDK: `Hostpanel.Sdk` **3.11.0** from nuget.org, pinned in `Directory.Packages.props`.
+- SDK: `Hostpanel.Sdk` **3.19.0** from nuget.org, pinned in `Directory.Packages.props`.
 - Target: `net8.0`.
 - API: Lemon Squeezy API, `https://api.lemonsqueezy.com/v1`, JSON:API (`application/vnd.api+json`), authenticated with a
   bearer API key. Test mode and live mode use the same host; the key decides the mode.
@@ -164,7 +164,8 @@ The state is read from the API every time, and only the order says whether money
 | No order recorded, checkout expired more than an hour ago | `Declined` | `Expired` | |
 | Order `pending` or an unknown word | `Pending` | `Pending` or `Unknown` | Never read as success. |
 | Order `partial_refund` | `Pending` | `PartialRefund` | Only an order that is `paid` counts as paid. A warning is logged. |
-| Order `failed`, `fraudulent` or `refunded` | `Declined` | `Failed`, `Fraudulent` or `Refunded` | A warning is logged, because the host may have credited it earlier. The record is removed for `failed` and `fraudulent` only; a `refunded` order keeps it for the retry of the last refund. |
+| Order `failed` or `refunded` | `Declined` | `Failed` or `Refunded` | A warning is logged, because the host may have credited it earlier. The record is removed for `failed` only; a `refunded` order keeps it for the retry of the last refund. |
+| Order `fraudulent` | `Reversed` | `Fraudulent` | Lemon Squeezy itself took the payment back, with no refund from the host. A host that knows the state (0.12.0) reverses the payment it recorded and reopens the invoice; a warning is logged and the record is removed, because no refund can follow. |
 | Lemon Squeezy does not know the checkout | `Declined` | `NotFound` | See below. |
 | An answer that does not check out | `Pending` | `Unknown` | A warning is logged and nothing is credited. |
 
@@ -194,6 +195,16 @@ credit it made earlier is for the administrator to review.
 
 Every other failure (401, 403, 422, 429, 5xx, a timeout, a broken connection) is raised and never read as a state, so
 the host asks again.
+
+### Currency, billing country and the host's own currency
+
+Since 1.4.0 the checkout is prefilled with the payer's billing country (`checkout_data.billing_address.country`, an
+ISO 3166-1 alpha-2 code in upper case; Lemon Squeezy marks no `checkout_data` field as required, so the country alone
+is accepted). Anything that is not two ASCII letters is left out and the payer picks the country on the page. The tax
+number and the postal code are never sent. When the host states the currency of an invoice or of a refund
+(`PaymentInstruction.Currency`, `RefundInstruction.Currency`) and it is not the currency of the store, the plugin refuses
+it before any call (`UnsupportedCurrency`), so a payment or a refund is never made in the wrong currency; a host that
+states none is charged in the configured currency, as before.
 
 ## Refunds
 
@@ -365,14 +376,23 @@ repository, because the tests never reach the network:
 - The documentation pages read for this release carry a banner saying that Lemon Squeezy no longer accepts new sign-ups
   and will shut down on 31 March 2027. Confirm with Lemon Squeezy what that means for your store before you rely on the
   plugin for new payments.
-- The billing country and the tax number of the payer are not sent to the checkout. Lemon Squeezy documents both
-  fields, but not that a country may be sent without a postal code, and a tax number can change the tax of the order,
-  which would leave the payment pending in a store that includes tax in the price.
+- The tax number of the payer is not sent to the checkout: a valid one can change the tax of the order, which would
+  leave the payment pending in a store that includes tax in the price. The billing country is sent (see below).
 - Not built, with the reason: a customer portal link (needs a client page, which a payment plugin cannot serve yet),
   webhook events beyond orders, license keys (a fulfilment plugin, not a payment plugin), usage records for metered
   billing (needs a host contract), discount codes (needs a coupon hook in the host), an order list for reconciliation
   (a lost webhook cannot be matched safely without the payer, see below), and a payment cancel (a checkout cannot be
   cancelled through the API; it expires after 24 hours).
+
+### Status of the tracked wishes (issue 9)
+
+Done: Test Connection (`IPluginStatus`), checkout prefill (e-mail, name, language, billing country), the host signal
+and the transaction id on refunds (no ledger of orders: every key expires), the advanced store as a requirement, the
+tax rule, the reversed state and the currency check. Not built, because the host or the vendor does not allow it
+cleanly: the customer portal link (no client page for a payment plugin), usage records (no metered contract), discount
+codes (no coupon hook), license keys (a fulfilment plugin), subscriptions (decision below), reconciliation from the
+order list (below). Shared helpers for the mode, the API key check and the currency table are still local, because
+`PaymentGatewayBase` offers only `GetConfig`; the amount rules stay here because Lemon Squeezy takes whole cents.
 
 ### Decision: subscriptions are not used
 

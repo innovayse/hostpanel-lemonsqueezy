@@ -596,4 +596,50 @@ public sealed class LemonSqueezyCreatePaymentTests
 
         Assert.Equal(2, harness.Handler.Count(HttpMethod.Post, CheckoutsPath));
     }
+
+    /// <summary>The payer's billing country prefills the checkout in upper case; an unusable one is left out.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task CreatePaymentAsync_ACountryAndAnUnusableCountry_PrefillOnlyTheUsableOne()
+    {
+        using var usable = new GatewayHarness();
+        Answer(usable);
+        using var unusable = new GatewayHarness();
+        Answer(unusable);
+
+        await usable.Gateway.CreatePaymentAsync(Instruction() with { BillingCountry = "am" }, CancellationToken.None);
+        await unusable.Gateway.CreatePaymentAsync(
+            Instruction() with { BillingCountry = "Armenia" }, CancellationToken.None);
+
+        using var body = SentBody(usable);
+        var data = body.RootElement.GetProperty("data").GetProperty("attributes").GetProperty("checkout_data");
+        Assert.Equal("AM", data.GetProperty("billing_address").GetProperty("country").GetString());
+        using var other = SentBody(unusable);
+        var otherData = other.RootElement.GetProperty("data").GetProperty("attributes").GetProperty("checkout_data");
+        Assert.False(otherData.TryGetProperty("billing_address", out _));
+    }
+
+    /// <summary>
+    /// An invoice the host states in another currency than the store charges in is refused before any call, and one
+    /// in the configured currency, or none at all (an older host), is charged.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task CreatePaymentAsync_AnotherCurrencyThanTheStore_IsRefusedBeforeAnyCall()
+    {
+        using var wrong = new GatewayHarness();
+        using var same = new GatewayHarness();
+        Answer(same);
+        using var unstated = new GatewayHarness();
+        Answer(unstated);
+
+        var refusal = await Assert.ThrowsAsync<LemonSqueezyRejectedException>(
+            () => wrong.Gateway.CreatePaymentAsync(Instruction() with { Currency = "978" }, CancellationToken.None));
+        await same.Gateway.CreatePaymentAsync(Instruction() with { Currency = "840" }, CancellationToken.None);
+        await unstated.Gateway.CreatePaymentAsync(Instruction(), CancellationToken.None);
+
+        Assert.Equal("UnsupportedCurrency", refusal.Rejection.ToString());
+        Assert.Empty(wrong.Handler.Requests);
+        Assert.Single(same.Handler.Requests);
+    }
 }

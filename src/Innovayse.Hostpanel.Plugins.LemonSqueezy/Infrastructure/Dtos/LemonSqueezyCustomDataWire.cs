@@ -13,6 +13,10 @@ namespace Innovayse.Hostpanel.Plugins.LemonSqueezy.Infrastructure.Dtos;
 /// <param name="Name">
 /// The payer's name that prefills the checkout; left out of the request when <see langword="null"/>. Personal data.
 /// </param>
+/// <param name="BillingAddress">
+/// The billing address that prefills the checkout (the country only); left out of the request when
+/// <see langword="null"/>.
+/// </param>
 internal sealed record LemonSqueezyCustomDataWire(
     [property: JsonPropertyName("custom")] IReadOnlyDictionary<string, string> Custom,
     [property: JsonPropertyName("email")]
@@ -20,4 +24,7 @@ internal sealed record LemonSqueezyCustomDataWire(
     string? Email = null,
     [property: JsonPropertyName("name")]
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    string? Name = null);
+    string? Name = null,
+    [property: JsonPropertyName("billing_address")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    LemonSqueezyBillingAddressWire? BillingAddress = null);

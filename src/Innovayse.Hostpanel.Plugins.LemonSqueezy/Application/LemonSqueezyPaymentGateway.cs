@@ -141,6 +141,7 @@ public sealed class LemonSqueezyPaymentGateway : PaymentGatewayBase, IPaymentPlu
         // could not be reconciled.
         _settings.RequireWebhookSecret();
         var environment = _settings.ConfiguredEnvironment();
+        RequireConfiguredCurrency(instruction.Currency, environment);
         var order = new LemonSqueezyCheckoutOrder(
             instruction.OrderNumber,
             instruction.AmountMinor,
@@ -152,7 +153,8 @@ public sealed class LemonSqueezyPaymentGateway : PaymentGatewayBase, IPaymentPlu
             _time.GetUtcNow() + CheckoutLifetime,
             LemonSqueezyPayerEmails.Prefill(instruction.PayerEmail),
             LemonSqueezyLocales.For(instruction.Language),
-            LemonSqueezyPayerNames.Prefill(instruction.PayerName));
+            LemonSqueezyPayerNames.Prefill(instruction.PayerName),
+            LemonSqueezyBillingCountries.Prefill(instruction.BillingCountry));
         var api = CreateClient(environment.Mode);
 
         // A retry of the same payment must not open a second checkout: the open one is handed out again.
@@ -249,6 +251,7 @@ public sealed class LemonSqueezyPaymentGateway : PaymentGatewayBase, IPaymentPlu
         }
 
         var environment = _settings.ConfiguredEnvironment();
+        RequireConfiguredCurrency(instruction.Currency, environment);
         var api = CreateClient(environment.Mode);
         var refunds = new LemonSqueezyRefunds(api, Locator(api, environment), _orders, environment, Logger);
         return await refunds.RefundAsync(instruction, ct);
@@ -345,6 +348,21 @@ public sealed class LemonSqueezyPaymentGateway : PaymentGatewayBase, IPaymentPlu
         }
 
         return new PaymentSession(checkoutId, url);
+    }
+
+    /// <summary>
+    /// Refuses an instruction the host states in another currency than the store charges in, so a payment or a refund
+    /// is never made in the wrong currency. A host that states none (an older one) charges in the configured currency.
+    /// </summary>
+    /// <param name="currency">The ISO 4217 numeric code the host sent, or <see langword="null"/> when none.</param>
+    /// <param name="environment">The store, mode and currency of the settings.</param>
+    /// <exception cref="LemonSqueezyRejectedException">The host's currency is not the configured one.</exception>
+    private static void RequireConfiguredCurrency(string? currency, LemonSqueezyEnvironment environment)
+    {
+        if (currency is not null && !string.Equals(currency, environment.Currency.Numeric, StringComparison.Ordinal))
+        {
+            throw new LemonSqueezyRejectedException(LemonSqueezyRejection.UnsupportedCurrency);
+        }
     }
 
     /// <summary>Tells whether a checkout is the one that was asked for.</summary>

@@ -113,10 +113,17 @@ internal sealed class LemonSqueezyStatusReader
                     + "that is paid counts as paid",
                     orderId);
                 return new GatewayPaymentStatus(GatewayPaymentState.Pending, null, status.ToString());
-            case LemonSqueezyOrderStatus.Failed:
             case LemonSqueezyOrderStatus.Fraudulent:
+                _logger.LogWarning(
+                    "Lemon Squeezy judged order {OrderId} fraudulent, so it is reported as reversed: the payment is "
+                    + "taken back without a refund from the host",
+                    orderId);
+                // No refund can follow a fraudulent order, so its record is worth no key.
+                await _orders.RemoveAsync(orderNumber, orderId, ct);
+                return new GatewayPaymentStatus(GatewayPaymentState.Reversed, null, status.ToString());
+            case LemonSqueezyOrderStatus.Failed:
                 LogDeclined(orderId, status);
-                // No refund can follow an order that failed or was fraudulent, so its record is worth no key.
+                // No refund can follow an order that failed, so its record is worth no key.
                 await _orders.RemoveAsync(orderNumber, orderId, ct);
                 return new GatewayPaymentStatus(GatewayPaymentState.Declined, null, status.ToString());
             case LemonSqueezyOrderStatus.Refunded:

@@ -21,6 +21,10 @@ namespace Innovayse.Hostpanel.Plugins.LemonSqueezy.Domain;
 /// The payer's name that prefills the checkout, already checked by <see cref="LemonSqueezyPayerNames"/>, or
 /// <see langword="null"/> to leave it for the payer to type. Personal data: never logged.
 /// </param>
+/// <param name="BillingCountry">
+/// The payer's billing country that prefills the checkout, already checked by <see cref="LemonSqueezyBillingCountries"/>
+/// (an upper case ISO 3166-1 alpha-2 code), or <see langword="null"/> to leave it for the payer to pick.
+/// </param>
 internal sealed record LemonSqueezyCheckoutOrder(
     string OrderNumber,
     long AmountMinor,
@@ -32,4 +36,5 @@ internal sealed record LemonSqueezyCheckoutOrder(
     DateTimeOffset ExpiresAt,
     string? PayerEmail,
     string? Locale,
-    string? PayerName);
+    string? PayerName,
+    string? BillingCountry = null);

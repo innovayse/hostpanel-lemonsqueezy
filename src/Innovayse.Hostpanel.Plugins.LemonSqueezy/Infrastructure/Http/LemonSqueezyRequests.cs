@@ -41,7 +41,8 @@ internal static class LemonSqueezyRequests
                     new LemonSqueezyCustomDataWire(
                         new Dictionary<string, string> { [LemonSqueezyOrderLink.CustomDataKey] = order.OrderNumber },
                         order.PayerEmail,
-                        order.PayerName),
+                        order.PayerName,
+                        order.BillingCountry is { } country ? new LemonSqueezyBillingAddressWire(country) : null),
                     order.ExpiresAt.UtcDateTime.ToString(ExpiryFormat, CultureInfo.InvariantCulture),
                     order.TestMode),
                 new LemonSqueezyCheckoutRelationshipsWire(

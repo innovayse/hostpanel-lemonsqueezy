@@ -181,7 +181,7 @@ public sealed class LemonSqueezyGetStatusTests
 
     /// <summary>
     /// Every order status other than paid is read from the exact word: pending and unknown words stay pending, a
-    /// failed or fraudulent order is declined and its record is removed, a refunded order is declined and keeps its
+    /// failed order is declined, a fraudulent one is reversed, both records are removed, a refunded order is declined and keeps its
     /// record for the retry of the last refund, and a part refunded order is pending with a warning and keeps it.
     /// </summary>
     /// <param name="word">The raw JSON fragment of the status.</param>
@@ -193,7 +193,7 @@ public sealed class LemonSqueezyGetStatusTests
     [Theory]
     [InlineData("\"pending\"", GatewayPaymentState.Pending, "Pending", false, false)]
     [InlineData("\"failed\"", GatewayPaymentState.Declined, "Failed", true, true)]
-    [InlineData("\"fraudulent\"", GatewayPaymentState.Declined, "Fraudulent", true, true)]
+    [InlineData("\"fraudulent\"", GatewayPaymentState.Reversed, "Fraudulent", true, true)]
     [InlineData("\"refunded\"", GatewayPaymentState.Declined, "Refunded", false, true)]
     [InlineData("\"partial_refund\"", GatewayPaymentState.Pending, "PartialRefund", false, true)]
     [InlineData("\"Paid\"", GatewayPaymentState.Pending, "Unknown", false, false)]
